@@ -84,6 +84,9 @@ CLARION_HARDENING=1 node scripts/studionet.mjs   # a judged answer and a spent c
 CLARION_REFUND_CHECK=1 node scripts/studionet.mjs # the refund path; waits ~65 minutes
 ```
 
+From the workflow, the same two checks are `[hardening]` and `[refund]` in a `[studionet]`
+commit message, or the `hardening_checks` and `refund_check` inputs on a manual dispatch.
+
 The refund path asks a second question with the **one hour minimum deadline**, waits for the
 deadline and the review grace to pass, closes it, and checks the reward came back to the asker.
 

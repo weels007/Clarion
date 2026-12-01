@@ -53,8 +53,11 @@ jobs:
           CLARION_TESTER1_PASSWORD: ${{ secrets.CLARION_TESTER1_PASSWORD }}
           CLARION_TESTER2_KEYSTORE: ${{ secrets.CLARION_TESTER2_KEYSTORE }}
           CLARION_TESTER2_PASSWORD: ${{ secrets.CLARION_TESTER2_PASSWORD }}
-          CLARION_REFUND_CHECK: ${{ inputs.refund_check && '1' || '' }}
-          CLARION_HARDENING: ${{ inputs.hardening_checks && '1' || '' }}
+          # Either the manual inputs or a commit marker: a push whose message
+          # carries [refund] or [hardening] runs those live checks too, so a
+          # push can ask for them without a dispatch.
+          CLARION_REFUND_CHECK: "${{ (inputs.refund_check || contains(github.event.head_commit.message, '[refund]')) && '1' || '' }}"
+          CLARION_HARDENING: "${{ (inputs.hardening_checks || contains(github.event.head_commit.message, '[hardening]')) && '1' || '' }}"
         run: node scripts/studionet.mjs
 
       - name: Record the deployed address in the repository
