@@ -136,22 +136,36 @@ function executionState(receipt) {
 }
 
 /**
+ * The leader receipt's `result` is base64: one result-code byte, then the
+ * contract's own message. 0x01 is a user error, 0x02 means the validator
+ * stayed idle, so the text is what follows the first byte.
+ */
+function decodeReceiptResult(value) {
+  if (typeof value !== "string" || value.trim() === "") {
+    return "";
+  }
+  try {
+    const bytes = Buffer.from(value, "base64");
+    const body = bytes[0] === 1 || bytes[0] === 2 ? bytes.subarray(1) : bytes;
+    return body.toString("utf8").replace(/[^\x20-\x7e\n]+/g, " ").trim();
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Print the executor's own words for a transaction that did not succeed.
  *
  * `gen_dbg_traceTransaction` is the documented way to get them, but it lives in
  * the `genlayer_debug` group, which the docs say is disabled by default and
- * which Studionet does not serve. The receipt still carries the leader's error,
- * so that is read as well.
+ * which Studionet does not serve. The refusal is on-chain anyway: the full
+ * receipt carries each leader receipt's `result`, and that is base64 of the
+ * message the contract raised.
  */
 async function failureNote(client, hash) {
   try {
     const trace = await client.debugTraceTransaction({ hash });
     const stderr = typeof trace?.stderr === "string" ? trace.stderr.trim() : "";
-    const stdout = typeof trace?.stdout === "string" ? trace.stdout.trim() : "";
-    note(`result_code: ${trace?.result_code}`);
-    if (stdout !== "") {
-      note(`stdout: ${stdout.slice(0, 300)}`);
-    }
     if (stderr !== "") {
       note(`stderr: ${stderr.slice(0, 600)}`);
     }
@@ -160,22 +174,27 @@ async function failureNote(client, hash) {
     note(`no debug trace on this node: ${firstLine(error)}`);
   }
 
+  let transaction = null;
   try {
-    const transaction = await client.getTransaction({ hash });
-    const receipts = transaction?.consensus_data?.leader_receipt ?? [];
-    let printed = 0;
-    for (const receipt of receipts) {
-      const failure = typeof receipt?.error === "string" ? receipt.error.trim() : "";
-      if (failure !== "") {
-        note(`executor error: ${failure.slice(0, 600)}`);
-        printed += 1;
-      }
-    }
-    if (printed === 0) {
-      note("the receipt carries no leader error text");
-    }
+    transaction = await client.waitForTransactionReceipt({
+      hash,
+      waitUntil: "decided",
+      fullTransaction: true,
+    });
   } catch (error) {
-    note(`no receipt detail available: ${firstLine(error)}`);
+    note(`the full receipt could not be read: ${firstLine(error)}`);
+  }
+
+  const receipts = transaction?.consensus_data?.leader_receipt ?? [];
+  if (receipts.length === 0) {
+    note("the full receipt carries no leader receipt");
+    return;
+  }
+  for (const receipt of receipts) {
+    const message = decodeReceiptResult(receipt?.result);
+    if (message !== "") {
+      note(`the desk said: ${message}`);
+    }
   }
 }
 

@@ -63,7 +63,9 @@ proves the payout itself.
 
 ## Live on Studionet
 
-Deployed desk address: `0x0000000000000000000000000000000000000000`
+```
+0x1849E24dF8bd804B4Dec6B9C7243c050F3faBe1b
+```
 
 Explorer: https://explorer-studio.genlayer.com/address/0x1849E24dF8bd804B4Dec6B9C7243c050F3faBe1b
 
