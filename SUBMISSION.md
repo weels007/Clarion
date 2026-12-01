@@ -65,7 +65,7 @@ proves the payout itself.
 
 Deployed desk address: `0x0000000000000000000000000000000000000000`
 
-Explorer: https://explorer-studio.genlayer.com/address/0x4DdE65211f9a85338eD4d968EcD48d608af8eB0F
+Explorer: https://explorer-studio.genlayer.com/address/0x1849E24dF8bd804B4Dec6B9C7243c050F3faBe1b
 
 Network: Studionet, chain 61999, currency GEN. The `Studionet` workflow deploys with two real
 test wallets, verifies that code really exists at the reported address, asks a question about a
