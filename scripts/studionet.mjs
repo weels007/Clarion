@@ -185,16 +185,22 @@ async function failureNote(client, hash) {
     note(`the full receipt could not be read: ${firstLine(error)}`);
   }
 
-  const receipts = transaction?.consensus_data?.leader_receipt ?? [];
-  if (receipts.length === 0) {
-    note("the full receipt carries no leader receipt");
-    return;
-  }
-  for (const receipt of receipts) {
-    const message = decodeReceiptResult(receipt?.result);
-    if (message !== "") {
-      note(`the desk said: ${message}`);
+  // A diagnostic must never be able to hide the fact that the desk refused:
+  // everything below is contained, and anything that throws is reported.
+  try {
+    const receipts = transaction?.consensus_data?.leader_receipt ?? [];
+    if (receipts.length === 0) {
+      note("the full receipt carries no leader receipt");
+      return;
     }
+    for (const receipt of receipts) {
+      const message = decodeReceiptResult(receipt?.result);
+      if (message !== "") {
+        note(`the desk said: ${message}`);
+      }
+    }
+  } catch (error) {
+    note(`reading the leader receipt threw: ${firstLine(error)}`);
   }
 }
 
