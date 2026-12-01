@@ -136,13 +136,45 @@ function assertExecuted(receipt, label, hash) {
 async function waitFor(client, hash, label) {
   const receipt = await client.waitForTransactionReceipt({
     hash,
-    status: TransactionStatus.ACCEPTED,
+    waitUntil: "decided",
     interval: POLL_MS,
     retries: MAX_POLLS,
   });
   assertExecuted(receipt, label, hash);
-  console.log(`[clarion] ${label}: settled (${hash})`);
+  console.log(`[clarion] ${label}: decided (${hash})`);
   return receipt;
+}
+
+/**
+ * The deploy has to be finalized before the node will serve its code: a
+ * decided-but-not-final transaction is not visible to `gen_getContractCode`,
+ * which is the check that catches a Ghost deploy.
+ */
+async function waitForFinal(client, hash, label) {
+  const receipt =
+    typeof client.waitForFinalization === "function"
+      ? await client.waitForFinalization({ hash })
+      : await client.waitForTransactionReceipt({ hash, waitUntil: "finalized" });
+  assertExecuted(receipt, label, hash);
+  console.log(`[clarion] ${label}: finalized (${hash})`);
+  return receipt;
+}
+
+/** Retry a read that the node may not serve yet, e.g. right after finalization. */
+async function retry(label, attempts, delayMs, probe) {
+  let last;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await probe();
+    } catch (error) {
+      last = error;
+      if (attempt < attempts) {
+        note(`${label}: ${error.message} (retrying)`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+  throw last;
 }
 
 /**
@@ -159,7 +191,7 @@ const REVIEW_ALLOCATION = {
   leaderTimeunitsAllocation: 2_000n,
   validatorTimeunitsAllocation: 4_000n,
 };
-const HEAVY_METHODS = new Set(["review_answer"]);
+const HEAVY_METHODS = new Set(["review_answer", "withdraw"]);
 
 async function feePreset(wallet, method) {
   const estimate = await wallet.client.estimateTransactionFees(
@@ -257,7 +289,7 @@ async function deployDesk(tester1) {
     args: [tester1.address],
     fees,
   });
-  const receipt = await waitFor(tester1.client, hash, "deploy");
+  const receipt = await waitForFinal(tester1.client, hash, "deploy");
 
   let decoded = null;
   try {
@@ -272,7 +304,9 @@ async function deployDesk(tester1) {
   }
 
   note(`verifying that code really exists at ${address}`);
-  const deployedCode = await tester1.client.getContractCode(address);
+  const deployedCode = await retry("contract code", 6, 10_000, () =>
+    tester1.client.getContractCode(address),
+  );
   if (typeof deployedCode !== "string" || !deployedCode.includes("class Clarion")) {
     throw new Error(
       "No Clarion code at the reported address: the deploy left a ghost, and its writes " +
@@ -280,7 +314,9 @@ async function deployDesk(tester1) {
     );
   }
 
-  const judge = await readRaw(tester1.client, address, "get_judge");
+  const judge = await retry("the judge", 6, 10_000, () =>
+    readRaw(tester1.client, address, "get_judge"),
+  );
   if (typeof judge !== "string" || judge.toLowerCase() !== tester1.address.toLowerCase()) {
     throw new Error(`The judge is ${judge}, expected ${tester1.address}`);
   }

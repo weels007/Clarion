@@ -37,7 +37,7 @@ const REVIEW_ALLOCATION = {
   validatorTimeunitsAllocation: 4_000n,
 };
 
-const HEAVY_METHODS = new Set(["review_answer"]);
+const HEAVY_METHODS = new Set(["review_answer", "withdraw"]);
 
 export type DeskClient = ReturnType<typeof createClient>;
 

@@ -54,10 +54,11 @@ uses `genlayer-js` 2.2.0 rather than the earlier line, which sends no fees at al
 The script:
 
 1. decrypts both keystores and builds two `genlayer-js` clients against Studionet;
-2. deploys `contracts/clarion.py` with **wallet A as the judge**;
-3. reads the contract code back with `getContractCode` and refuses to continue unless it
-   contains `class Clarion` — a broken deploy leaves a Ghost contract, whose writes are
-   silent no-ops and whose reads are always empty;
+2. deploys `contracts/clarion.py` with **wallet A as the judge**, and waits for the deploy to
+   be finalized before it reads anything back;
+3. reads the contract code back with `getContractCode` (retrying while the node catches up)
+   and refuses to continue unless it contains `class Clarion` — a broken deploy leaves a
+   Ghost contract, whose writes are silent no-ops and whose reads are always empty;
 4. reads `get_judge()` and checks it is wallet A;
 5. asks a question about `https://example.com`, answers it from wallet B, and runs a real
    review (real fetch, real model, real validators);
