@@ -103,6 +103,12 @@ pip install -r requirements.txt
 GENVM_VERSION=v0.2.16 python -m pytest tests -q
 ```
 
+The suite pins the GenVM SDK it loads (`SDK_VERSION` in `tests/helpers.py`, `v0.2.16`)
+rather than letting the testing suite resolve the newest release on its own, because the
+newest GenVM releases no longer ship the bundle name this suite version downloads.
+`CLARION_SDK_VERSION` overrides the pin; `GENVM_VERSION=v0.2.16` is set in CI as well, for
+suite versions that read it from the environment.
+
 **One honest limit.** The direct runner has no chain layer, so an EVM payout at the end of
 `withdraw` may abort the call in unit tests. The suite therefore proves the deterministic
 accounting in front of the transfer (the credit is zeroed and cannot be spent twice), and the

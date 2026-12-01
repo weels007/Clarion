@@ -9,6 +9,7 @@ tests together.
 import datetime as _dt
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -17,8 +18,9 @@ CONTRACT_PATH = str(REPO_ROOT / "contracts" / "clarion.py")
 
 # The GenVM release whose py-genlayer runner the contract header pins. The
 # direct runner takes it per deploy, so every test loads the same SDK instead
-# of resolving the newest release on its own.
-SDK_VERSION = "v0.2.16"
+# of resolving the newest release on its own. CLARION_SDK_VERSION overrides it,
+# which is how CI can point at the release it primed into the runner cache.
+SDK_VERSION = os.environ.get("CLARION_SDK_VERSION", "v0.2.16")
 
 GEN = 10 ** 18
 HOUR = 3600
@@ -270,7 +272,13 @@ def mock_model(
 
 
 def mock_review(vm, *, verdict: str = "VERIFIED", reason: str = "the page states the claim", body: str = PAGE_BODY):
-    """Mock both halves of one review: the page and the model."""
+    """Mock both halves of one review: the page and the model.
+
+    Earlier mocks are cleared first. The runner answers with the *first* mock
+    whose pattern matches, so a mock left over from an earlier review in the
+    same test would otherwise answer for this one.
+    """
+    vm.clear_mocks()
     mock_page(vm, body=body)
     mock_model(vm, verdict=verdict, reason=reason)
 
