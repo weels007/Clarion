@@ -11,6 +11,10 @@ on:
         description: "Also check that a judged answer and a spent credit cannot be reused"
         type: boolean
         default: false
+      guards:
+        description: "Also drive the adversarial and integration cases against the deployed desk"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -57,12 +61,15 @@ jobs:
           subject=$(git log -1 --format=%s)
           refund=""
           hardening=""
+          guards=""
           case "$subject" in *"[refund]"*) refund="1" ;; esac
           case "$subject" in *"[hardening]"*) hardening="1" ;; esac
+          case "$subject" in *"[guards]"*) guards="1" ;; esac
           echo "refund=$refund" >> "$GITHUB_OUTPUT"
           echo "hardening=$hardening" >> "$GITHUB_OUTPUT"
+          echo "guards=$guards" >> "$GITHUB_OUTPUT"
           echo "subject: $subject"
-          echo "refund=$refund hardening=$hardening"
+          echo "refund=$refund hardening=$hardening guards=$guards"
 
       - name: Deploy and drive the lifecycle against real validators
         env:
@@ -72,6 +79,7 @@ jobs:
           CLARION_TESTER2_PASSWORD: ${{ secrets.CLARION_TESTER2_PASSWORD }}
           CLARION_REFUND_CHECK: "${{ inputs.refund_check && '1' || steps.markers.outputs.refund }}"
           CLARION_HARDENING: "${{ inputs.hardening_checks && '1' || steps.markers.outputs.hardening }}"
+          CLARION_GUARDS: "${{ inputs.guards && '1' || steps.markers.outputs.guards }}"
         run: node scripts/studionet.mjs
 
       - name: Record the deployed address in the repository

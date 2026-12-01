@@ -166,10 +166,21 @@ question nobody answers is cancelled by its asker, the reward comes back as a cr
 asker withdraws it. The one check that has to wait is the deadline close, because
 `close_question` refuses until a question's deadline has passed and a deadline is at least an
 hour ahead when the question is asked. That one stays behind `[refund]` (or the
-`refund_check` input) and takes about 65 minutes. `[hardening]` (or `hardening_checks`) adds
-the two refusals: a review of an awarded answer, and a second withdraw of a spent credit. Both
-markers are read from the subject line of the commit only, so a commit body that mentions
-`[refund]` in prose cannot start an hour-long run.
+`refund_check` input) and takes about 65 minutes.
+
+Three further live passes exist, each read from the subject line of the commit only:
+
+- `[guards]` (`guards`) drives the adversarial and integration cases against the deployed
+  desk: no reward, a deadline under one hour and a rule over the limit are refused; the asker
+  cannot answer their own question; `ftp://`, `localhost` and unknown-question answers are
+  refused; one answer per wallet and no cancel after an answer; a review of a missing answer,
+  a close before the deadline and a withdraw with no credit are refused; a page that answers
+  404 is judged `UNVERIFIABLE` without a model call; a non-judge cannot settle it and the
+  judge settles it as `REJECTED`; an unsupported claim against a real page never pays; and the
+  desk's own accounting then proves only the one happy-path award paid.
+- `[hardening]` (`hardening_checks`) adds the two refusals: a review of an awarded answer,
+  and a second withdraw of a spent credit.
+- `[refund]` (`refund_check`) is the deadline close described above.
 
 Doing it by hand, with the two keystores on your machine, is described in
 [`DEPLOY.md`](DEPLOY.md).

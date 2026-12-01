@@ -54,6 +54,7 @@ function readConfig() {
     reward: GEN,
     refundCheck: env.CLARION_REFUND_CHECK === "1",
     hardening: env.CLARION_HARDENING === "1",
+    guards: env.CLARION_GUARDS === "1",
   };
 }
 
@@ -673,6 +674,153 @@ async function cancelAndRefund(tester1, address, reward) {
   note(`refund withdraw: ${cleared}`);
 }
 
+/** One refused write: the desk must reject it, and the log keeps the reason. */
+async function refusedWrite(wallet, address, method, args, value, why) {
+  try {
+    await write(wallet, address, method, args, value, `${method} refused (${why})`);
+  } catch (error) {
+    note(`refused as expected — ${why}: ${firstLine(error)}`);
+    return;
+  }
+  throw new Error(`The desk accepted a ${method} that it must refuse: ${why}`);
+}
+
+/** Open a question and return its id and deadline. */
+async function openQuestion(wallet, address, reward, question, rule, aheadSeconds, label) {
+  const before = Number(await readRaw(wallet.client, address, "get_question_count"));
+  const deadline = Math.floor(Date.now() / 1000) + aheadSeconds;
+  await write(wallet, address, "ask_question", [question, rule, deadline], reward, label);
+  const questionId = await waitForCondition("the new question", 10, async () => {
+    const count = Number(await readRaw(wallet.client, address, "get_question_count"));
+    return count > before ? `q-${count}` : null;
+  });
+  note(`${label}: ${questionId}`);
+  return { questionId, deadline };
+}
+
+async function readAnswer(wallet, address, questionId, index) {
+  return readJson(wallet.client, address, "get_answer_json", [questionId, index], "answer json");
+}
+
+/**
+ * The adversarial and integration cases, driven against the deployed contract
+ * rather than against a mocked runner: every guard here is refused by the
+ * desk itself, a 404 page is judged UNVERIFIABLE without a model call, the
+ * judge settles it, an unsupported claim never pays, and the desk's own
+ * accounting proves no attempt paid anything.
+ */
+async function adversarialChecks(tester1, tester2, address, reward) {
+  note("adversarial guards, live against the deployed desk");
+
+  // The ask side: no reward, a deadline under the minimum, a rule over the limit.
+  await refusedWrite(tester1, address, "ask_question", [QUESTION, RULE, Math.floor(Date.now() / 1000) + 86_400], 0n, "a question with no reward");
+  await refusedWrite(tester1, address, "ask_question", [QUESTION, RULE, Math.floor(Date.now() / 1000) + 600], reward, "a deadline under one hour");
+  await refusedWrite(tester1, address, "ask_question", [QUESTION, "r".repeat(701), Math.floor(Date.now() / 1000) + 86_400], reward, "a rule over the limit");
+
+  // A question of its own, so the answer guards have something to hit.
+  const guarded = await openQuestion(
+    tester1,
+    address,
+    reward,
+    QUESTION,
+    RULE,
+    86_400,
+    "a question for the guards",
+  );
+  const guards = guarded.questionId;
+
+  await refusedWrite(tester1, address, "answer_question", [guards, CLAIM, SOURCE_URL], 0n, "the asker answering their own question");
+  await refusedWrite(tester2, address, "answer_question", [guards, CLAIM, "ftp://example.com/pricing"], 0n, "a source that is not http(s)");
+  await refusedWrite(tester2, address, "answer_question", [guards, CLAIM, "https://localhost/pricing"], 0n, "a source on localhost");
+  await refusedWrite(tester2, address, "answer_question", ["q-999", CLAIM, SOURCE_URL], 0n, "an answer for an unknown question");
+  await refusedWrite(tester1, address, "review_answer", [guards, 0], 0n, "a review of an answer that does not exist");
+  await refusedWrite(tester1, address, "close_question", [guards], 0n, "closing before the deadline");
+  await refusedWrite(tester2, address, "withdraw", [], 0n, "a withdraw with no credit");
+
+  // A real answer, citing a page that answers 404: the desk must not pay for it.
+  const missingUrl = `https://example.com/clarion-missing-${Date.now().toString(36)}`;
+  await write(tester2, address, "answer_question", [guards, CLAIM, missingUrl], 0n, "answer with a page that answers 404");
+  const submitted = await waitForCondition("the answer", 10, async () => {
+    const record = await readAnswer(tester1, address, guards, 0);
+    return record === null ? null : record;
+  });
+  if (submitted.status !== "SUBMITTED") {
+    throw new Error(`The guard answer is ${submitted.status}, expected SUBMITTED`);
+  }
+
+  await refusedWrite(tester2, address, "answer_question", [guards, CLAIM, SOURCE_URL], 0n, "a second answer from the same wallet");
+  await refusedWrite(tester1, address, "cancel_question", [guards], 0n, "cancelling after somebody answered");
+  await refusedWrite(tester2, address, "judge_answer", [guards, 0, true, "not the judge"], 0n, "a non-judge settling an answer");
+
+  await write(tester1, address, "review_answer", [guards, 0], 0n, "review a page that answers 404");
+  const unverifiable = await waitForCondition("the verdict", 12, async () => {
+    const record = await readAnswer(tester1, address, guards, 0);
+    return record !== null && record.status !== "SUBMITTED" ? record : null;
+  });
+  note(`404 page: ${unverifiable.status} — ${unverifiable.reason}`);
+  if (unverifiable.status !== "UNVERIFIABLE") {
+    throw new Error(`A 404 page came back ${unverifiable.status}, expected UNVERIFIABLE`);
+  }
+
+  await refusedWrite(tester2, address, "judge_answer", [guards, 0, true, "not the judge"], 0n, "a non-judge settling an UNVERIFIABLE answer");
+  await write(tester1, address, "judge_answer", [guards, 0, false, "the cited page answered 404"], 0n, "the judge rejecting an UNVERIFIABLE answer");
+  const settled = await readAnswer(tester1, address, guards, 0);
+  if (settled.status !== "REJECTED") {
+    throw new Error(`The judge left the answer ${settled.status}, expected REJECTED`);
+  }
+  note(`judge settled it: ${settled.status} — ${settled.reason}`);
+
+  // An unsupported claim against a real page: it must not pay, whatever the
+  // model calls it.
+  const unsupported = await openQuestion(
+    tester1,
+    address,
+    reward,
+    "How much does the Cloudline Team plan cost per seat?",
+    "The page must state the monthly price of the Team plan in US dollars.",
+    86_400,
+    "a claim the page cannot support",
+  );
+  await write(
+    tester2,
+    address,
+    "answer_question",
+    [unsupported.questionId, "The Team plan costs 9 USD per seat per month.", SOURCE_URL],
+    0n,
+    "answer with an unsupported claim",
+  );
+  await write(tester1, address, "review_answer", [unsupported.questionId, 0], 0n, "review an unsupported claim");
+  const judgedClaim = await waitForCondition("the verdict on the unsupported claim", 12, async () => {
+    const record = await readAnswer(tester1, address, unsupported.questionId, 0);
+    return record !== null && record.status !== "SUBMITTED" ? record : null;
+  });
+  note(`unsupported claim: ${judgedClaim.status} — ${judgedClaim.reason}`);
+  if (judgedClaim.status === "VERIFIED") {
+    throw new Error("The desk paid for a claim that example.com does not state");
+  }
+
+  const outcome = await readJson(
+    tester1.client,
+    address,
+    "get_question_json",
+    [unsupported.questionId],
+    "question json",
+  );
+  if (outcome.status !== "OPEN") {
+    throw new Error(`The unsupported claim closed the question as ${outcome.status}`);
+  }
+
+  // The accounting: only the one happy-path award ever paid.
+  const stats = await readJson(tester1.client, address, "get_stats", [], "stats");
+  note(`accounting after the guards: ${JSON.stringify(stats)}`);
+  if (stats.awarded !== 1) {
+    throw new Error(`${stats.awarded} questions were awarded, expected exactly 1`);
+  }
+  if (stats.total_paid !== String(reward)) {
+    throw new Error(`total_paid is ${stats.total_paid}, expected exactly ${reward}`);
+  }
+}
+
 /**
  * The deadline path, and the only check that has to wait: `close_question`
  * refuses until the deadline has passed, and a question's deadline is at least
@@ -779,6 +927,10 @@ async function main() {
 
   if (config.refundCheck) {
     await refundCheck(tester1, deployed.address, config.reward, config);
+  }
+
+  if (config.guards) {
+    await adversarialChecks(tester1, tester2, deployed.address, config.reward);
   }
 
   const stats = await readJson(tester1.client, deployed.address, "get_stats", [], "stats");

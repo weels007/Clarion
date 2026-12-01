@@ -79,6 +79,10 @@ else.
 
 Optional, behind flags because they are slow or noisy:
 
+- `CLARION_GUARDS=1` — drives the adversarial and integration cases against the deployed
+  desk: every input guard is refused, a 404 page is judged `UNVERIFIABLE` without a model
+  call, the judge settles it as `REJECTED`, an unsupported claim never pays, and the desk's
+  accounting afterwards proves only the one happy-path award paid.
 - `CLARION_HARDENING=1` — a review of an awarded answer must be refused, and a second withdraw
   of a spent credit must be refused.
 - `CLARION_REFUND_CHECK=1` — the deadline close: a second question is closed after its one
@@ -87,8 +91,9 @@ Optional, behind flags because they are slow or noisy:
   `cancel_question`: the asker cancels a question nobody answered, gets the reward back as a
   credit, and withdraws it.
 
-From the workflow, the same two checks are `[hardening]` and `[refund]` in a `[studionet]`
-commit message, or the `hardening_checks` and `refund_check` inputs on a manual dispatch.
+From the workflow, the same three checks are `[guards]`, `[hardening]` and `[refund]` in the
+subject line of a `[studionet]` commit message, or the `guards`, `hardening_checks` and
+`refund_check` inputs on a manual dispatch.
 
 The refund path asks a second question with the **one hour minimum deadline**, waits for the
 deadline and the review grace to pass, closes it, and checks the reward came back to the asker.
