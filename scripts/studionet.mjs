@@ -775,11 +775,23 @@ async function cancelAndRefund(tester1, address, reward) {
   note(`refund withdraw: ${cleared}`);
 }
 
-/** One refused write: the desk must reject it, and the log keeps the reason. */
+/**
+ * One refused write: the desk must reject it, and the log keeps the reason.
+ *
+ * Only a transaction that settled and failed counts as a refusal: a write that
+ * never settled (a timeout, a rejected fee, a transport error) proves nothing
+ * about the desk, so it is re-raised instead of being counted as a guard.
+ */
 async function refusedWrite(wallet, address, method, args, value, why) {
   try {
     await write(wallet, address, method, args, value, `${method} refused (${why})`);
   } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    if (!/tx 0x[0-9a-fA-F]{64}/.test(text)) {
+      throw new Error(
+        `The ${method} for "${why}" never settled, so it proves nothing about the desk: ${text}`,
+      );
+    }
     note(`refused as expected — ${why}: ${firstLine(error)}`);
     return;
   }
