@@ -180,6 +180,13 @@ Vite + React + TypeScript, hash routing, six pages, no mock data anywhere:
 An unreachable contract is an error and an empty state, never demo content. Reads use
 `LATEST_NONFINAL` and refresh every fifteen seconds.
 
+The desk runs on `genlayer-js` 2.2.0, the fee-aware SDK line: Studionet is on the fee-aware
+consensus family, where a deploy or a write sent without a fee budget is rejected before it
+is broadcast, so every write carries a freshly estimated preset (unused budget is refunded at
+finalization, and a review is funded far above the light writes because it runs a real web
+fetch and a real model call on every validator). The rest of the stack is pinned as
+`react 18.3.1`, `viem 2.29.0`, `vite 5.4.7`, `typescript 5.6.3` and `ethers 6.13.4`.
+
 ```bash
 npm install
 npm run dev

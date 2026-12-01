@@ -79,6 +79,11 @@ const KNOWN: Array<{ test: RegExp; explain: string }> = [
     explain: "No browser wallet is available in this browser.",
   },
   {
+    test: /fee|budget/i,
+    explain:
+      "The network rejected the fee budget for this call. Try it again; the desk always funds a fresh preset.",
+  },
+  {
     test: /already being sent/i,
     explain: "That action is already on its way. Wait for it to settle.",
   },

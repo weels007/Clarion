@@ -45,6 +45,12 @@ npm install
 node scripts/studionet.mjs
 ```
 
+Studionet runs the fee-aware consensus family: a deploy or a write sent without a fee budget
+is rejected before it reaches the network. The script estimates a preset for every call and
+funds a review far above the light writes, because a review runs a real web fetch and a real
+model call on every validator; unused budget is refunded at finalization. This is why the desk
+uses `genlayer-js` 2.2.0 rather than the earlier line, which sends no fees at all.
+
 The script:
 
 1. decrypts both keystores and builds two `genlayer-js` clients against Studionet;

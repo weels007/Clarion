@@ -21,6 +21,24 @@ export const IS_DEPLOYED = !/^0x0{40}$/i.test(CONTRACT_ADDRESS);
 
 export const REFRESH_MS = 15_000;
 
+/**
+ * The fee posture each call is funded with. Studionet is on the fee-aware
+ * consensus line, where a write without a fee budget is rejected before it is
+ * sent; unused budget is refunded when the transaction finalizes. A review runs
+ * a real web fetch and a real model call on every validator, so it is funded
+ * far above the light writes.
+ */
+const LIGHT_ALLOCATION = {
+  leaderTimeunitsAllocation: 125n,
+  validatorTimeunitsAllocation: 250n,
+};
+const REVIEW_ALLOCATION = {
+  leaderTimeunitsAllocation: 2_000n,
+  validatorTimeunitsAllocation: 4_000n,
+};
+
+const HEAVY_METHODS = new Set(["review_answer"]);
+
 export type DeskClient = ReturnType<typeof createClient>;
 
 type ClientConfigArgument = Parameters<typeof createClient>[0];
@@ -76,11 +94,18 @@ export async function writeDesk(input: {
   value?: bigint;
 }): Promise<string> {
   const client = writerFor(input.account);
+  const estimate = await client.estimateTransactionFees(
+    HEAVY_METHODS.has(input.functionName) ? REVIEW_ALLOCATION : LIGHT_ALLOCATION,
+  );
   const hash = await client.writeContract({
     address: CONTRACT_ADDRESS as `0x${string}`,
     functionName: input.functionName,
     args: input.args,
     value: input.value ?? 0n,
+    fees: {
+      distribution: estimate.distribution,
+      feeValue: estimate.feeValue,
+    },
   });
   if (typeof hash !== "string" || !hash.startsWith("0x")) {
     throw new Error("Studionet did not return a transaction hash.");

@@ -145,14 +145,42 @@ async function waitFor(client, hash, label) {
   return receipt;
 }
 
+/**
+ * Studionet runs the fee-aware consensus line, where a deploy or a write
+ * without a fee budget is rejected before it is sent. Unused budget is
+ * refunded at finalization, so the budget is generous; a review runs a real
+ * web fetch and a real model call on every validator.
+ */
+const LIGHT_ALLOCATION = {
+  leaderTimeunitsAllocation: 125n,
+  validatorTimeunitsAllocation: 250n,
+};
+const REVIEW_ALLOCATION = {
+  leaderTimeunitsAllocation: 2_000n,
+  validatorTimeunitsAllocation: 4_000n,
+};
+const HEAVY_METHODS = new Set(["review_answer"]);
+
+async function feePreset(wallet, method) {
+  const estimate = await wallet.client.estimateTransactionFees(
+    HEAVY_METHODS.has(method) ? REVIEW_ALLOCATION : LIGHT_ALLOCATION,
+  );
+  return {
+    distribution: estimate.distribution,
+    feeValue: estimate.feeValue,
+  };
+}
+
 async function write(wallet, contractAddress, method, args, value, label) {
   const amount = typeof value === "bigint" ? value : 0n;
   note(`${wallet.name} → ${method}${amount > 0n ? ` (value ${amount / GEN} GEN)` : ""}`);
+  const fees = await feePreset(wallet, method);
   const hash = await wallet.client.writeContract({
     address: contractAddress,
     functionName: method,
     args,
     value: amount,
+    fees,
   });
   if (typeof hash !== "string" || !hash.startsWith("0x")) {
     throw new Error(`${method} did not return a transaction hash`);
@@ -198,30 +226,47 @@ async function waitForCondition(label, attempts, probe) {
   throw new Error(`${label}: condition never became true`);
 }
 
-function extractAddress(receipt) {
-  const candidates = [
-    receipt?.data?.contractAddress,
-    receipt?.txDataDecoded?.contractAddress,
-    receipt?.contractAddress,
-    receipt?.to_address,
-    receipt?.recipient,
+function extractAddress(...sources) {
+  const fields = [
+    "data?.contractAddress",
+    "txDataDecoded?.contractAddress",
+    "contractAddress",
+    "recipient",
+    "to_address",
   ];
-  for (const candidate of candidates) {
-    if (typeof candidate === "string" && /^0x[0-9a-fA-F]{40}$/.test(candidate)) {
-      return candidate.toLowerCase();
+  for (const source of sources) {
+    for (const field of fields) {
+      const candidate = field
+        .split("?.")
+        .reduce((value, key) => (value === null || value === undefined ? value : value[key]), source);
+      if (typeof candidate === "string" && /^0x[0-9a-fA-F]{40}$/.test(candidate)) {
+        return candidate.toLowerCase();
+      }
     }
   }
-  const seen = Object.keys(receipt ?? {}).join(", ");
-  throw new Error(`The deploy receipt has no contract address. Fields: ${seen}`);
+  const seen = Object.keys(sources[0] ?? {}).join(", ");
+  throw new Error(`The deploy transaction has no contract address. Fields: ${seen}`);
 }
 
 async function deployDesk(tester1) {
   note("deploying contracts/clarion.py with the judge set to tester1");
   const code = await readFile(path.join(ROOT, "contracts", "clarion.py"), "utf8");
-  const hash = await tester1.client.deployContract({ code, args: [tester1.address] });
+  const fees = await feePreset(tester1, "deploy_contract");
+  const hash = await tester1.client.deployContract({
+    code,
+    args: [tester1.address],
+    fees,
+  });
   const receipt = await waitFor(tester1.client, hash, "deploy");
 
-  let address = extractAddress(receipt);
+  let decoded = null;
+  try {
+    decoded = await tester1.client.getTransaction({ hash });
+  } catch (error) {
+    note(`the deploy transaction could not be decoded again: ${error.message}`);
+  }
+
+  const address = extractAddress(receipt, decoded);
   if (!/^0x[0-9a-fA-F]{40}$/.test(address) || /^0x0{40}$/.test(address)) {
     throw new Error(`The deploy reported an unusable address: ${address}`);
   }
