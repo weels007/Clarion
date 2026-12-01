@@ -67,7 +67,7 @@ proves the payout itself.
 0x1849E24dF8bd804B4Dec6B9C7243c050F3faBe1b
 ```
 
-Explorer: https://explorer-studio.genlayer.com/address/0x1849E24dF8bd804B4Dec6B9C7243c050F3faBe1b
+Explorer: https://explorer-studio.genlayer.com/address/0xB6adb49AcB84d9C9d0AD5681f81bF6B35E1D8CFf
 
 Network: Studionet, chain 61999, currency GEN. The `Studionet` workflow deploys with two real
 test wallets, verifies that code really exists at the reported address, asks a question about a
