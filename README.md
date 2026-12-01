@@ -182,6 +182,14 @@ Three further live passes exist, each read from the subject line of the commit o
   and a second withdraw of a spent credit.
 - `[refund]` (`refund_check`) is the deadline close described above.
 
+A refused call is still a decided transaction, and its refusal text is on-chain: the full
+receipt carries each leader receipt's `result`, which is base64 of one result-code byte
+(`0x01` for a user error) followed by the message the contract raised — `the asker cannot
+answer their own question`, for instance. The node's `gen_dbg_traceTransaction` would return
+that directly, but it belongs to the `genlayer_debug` group, which the GenLayer node API
+documents as disabled by default; Studionet does not serve it, so the live script reads the
+full receipt instead and reports whatever it finds.
+
 Doing it by hand, with the two keystores on your machine, is described in
 [`DEPLOY.md`](DEPLOY.md).
 
