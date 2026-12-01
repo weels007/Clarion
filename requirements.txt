@@ -1,0 +1,4 @@
+# The contract suite runs in direct mode: no Docker, no RPC, no network.
+# GENVM_VERSION=v0.2.16 is pinned in CI and in the deployment notes.
+pytest>=8,<9
+genlayer-test==0.29.2

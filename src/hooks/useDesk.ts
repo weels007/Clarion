@@ -1,0 +1,300 @@
+/** The live desk feed. No mock data anywhere: a failed read is an error. */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { explainError } from "../lib/errors";
+import { IS_DEPLOYED, REFRESH_MS, readDesk } from "../lib/genlayer";
+import {
+  parseAnswer,
+  parseCredit,
+  parseLookup,
+  parseQuestion,
+  parseStats,
+  asNumber,
+} from "../lib/types";
+import type { AnswerRecord, AnswerRef, DeskStats, QuestionRecord } from "../lib/types";
+
+const NO_ADDRESS =
+  "This build has no deployed desk address yet. Run the Studionet workflow, then rebuild.";
+
+function emptyStats(): DeskStats {
+  return { questions: 0, awarded: 0, expired: 0, total_paid: "0" };
+}
+
+function questionIds(total: number, limit: number): string[] {
+  const first = Math.max(1, total - limit + 1);
+  const ids: string[] = [];
+  for (let number = first; number <= total; number += 1) {
+    ids.push(`q-${number}`);
+  }
+  return ids;
+}
+
+export interface DeskFeed {
+  stats: DeskStats;
+  /** Newest first, at most the requested limit. */
+  questions: QuestionRecord[];
+  judge: string;
+  loading: boolean;
+  error: string | null;
+  loadedAt: number;
+  refresh: () => Promise<void>;
+}
+
+export function useDeskFeed(limit = 24): DeskFeed {
+  const [stats, setStats] = useState<DeskStats>(emptyStats);
+  const [questions, setQuestions] = useState<QuestionRecord[]>([]);
+  const [judge, setJudge] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [loadedAt, setLoadedAt] = useState(0);
+  const alive = useRef(true);
+
+  const refresh = useCallback(async () => {
+    if (!IS_DEPLOYED) {
+      if (alive.current) {
+        setError(NO_ADDRESS);
+        setLoading(false);
+      }
+      return;
+    }
+    try {
+      const [statsRaw, countRaw, judgeRaw] = await Promise.all([
+        readDesk("get_stats"),
+        readDesk("get_question_count"),
+        readDesk("get_judge"),
+      ]);
+      const total = asNumber(countRaw);
+      const ids = questionIds(total, limit);
+      const raw = await Promise.all(ids.map((id) => readDesk("get_question_json", [id])));
+      const records = raw
+        .map((item) => parseQuestion(item))
+        .filter((item): item is QuestionRecord => item !== null);
+      records.reverse();
+      if (!alive.current) {
+        return;
+      }
+      setStats(parseStats(statsRaw));
+      setQuestions(records);
+      setJudge(typeof judgeRaw === "string" ? judgeRaw : "");
+      setError(null);
+      setLoadedAt(Date.now());
+    } catch (caught) {
+      if (alive.current) {
+        setError(explainError(caught));
+      }
+    } finally {
+      if (alive.current) {
+        setLoading(false);
+      }
+    }
+  }, [limit]);
+
+  useEffect(() => {
+    alive.current = true;
+    void refresh();
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, REFRESH_MS);
+    return () => {
+      alive.current = false;
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
+  return { stats, questions, loading, error, loadedAt, refresh };
+}
+
+export interface QuestionFeed {
+  question: QuestionRecord | null;
+  answers: AnswerRecord[];
+  missing: boolean;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+}
+
+export function useQuestion(questionId: string | null): QuestionFeed {
+  const [question, setQuestion] = useState<QuestionRecord | null>(null);
+  const [answers, setAnswers] = useState<AnswerRecord[]>([]);
+  const [missing, setMissing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const alive = useRef(true);
+
+  const refresh = useCallback(async () => {
+    if (questionId === null || questionId === "") {
+      if (alive.current) {
+        setMissing(true);
+        setLoading(false);
+      }
+      return;
+    }
+    if (!IS_DEPLOYED) {
+      if (alive.current) {
+        setError(NO_ADDRESS);
+        setLoading(false);
+      }
+      return;
+    }
+    try {
+      const raw = await readDesk("get_question_json", [questionId]);
+      const record = parseQuestion(raw);
+      if (record === null) {
+        if (alive.current) {
+          setQuestion(null);
+          setAnswers([]);
+          setMissing(true);
+          setError(null);
+          setLoading(false);
+        }
+        return;
+      }
+      const indexes: number[] = [];
+      for (let index = 0; index < record.answer_count; index += 1) {
+        indexes.push(index);
+      }
+      const answerRaw = await Promise.all(
+        indexes.map((index) => readDesk("get_answer_json", [questionId, index])),
+      );
+      const answerRecords = answerRaw
+        .map((item) => parseAnswer(item))
+        .filter((item): item is AnswerRecord => item !== null);
+      if (!alive.current) {
+        return;
+      }
+      setQuestion(record);
+      setAnswers(answerRecords);
+      setMissing(false);
+      setError(null);
+    } catch (caught) {
+      if (alive.current) {
+        setError(explainError(caught));
+      }
+    } finally {
+      if (alive.current) {
+        setLoading(false);
+      }
+    }
+  }, [questionId]);
+
+  useEffect(() => {
+    alive.current = true;
+    setLoading(true);
+    void refresh();
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, REFRESH_MS);
+    return () => {
+      alive.current = false;
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
+  return { question, answers, missing, loading, error, refresh };
+}
+
+export interface FiledAnswer {
+  ref: AnswerRef;
+  answer: AnswerRecord | null;
+  question: QuestionRecord | null;
+}
+
+export interface WalletDesk {
+  refs: AnswerRef[];
+  filed: FiledAnswer[];
+  credit: string;
+  answered: number;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+}
+
+const MAX_FILED = 30;
+
+export function useWalletDesk(account: string | null): WalletDesk {
+  const [refs, setRefs] = useState<AnswerRef[]>([]);
+  const [filed, setFiled] = useState<FiledAnswer[]>([]);
+  const [credit, setCredit] = useState("0");
+  const [answered, setAnswered] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const alive = useRef(true);
+
+  const refresh = useCallback(async () => {
+    if (account === null) {
+      if (alive.current) {
+        setRefs([]);
+        setFiled([]);
+        setCredit("0");
+        setAnswered(0);
+        setError(null);
+        setLoading(false);
+      }
+      return;
+    }
+    if (!IS_DEPLOYED) {
+      if (alive.current) {
+        setError(NO_ADDRESS);
+        setLoading(false);
+      }
+      return;
+    }
+    try {
+      const [lookupRaw, creditRaw, answeredRaw] = await Promise.all([
+        readDesk("get_answer_lookup", [account]),
+        readDesk("get_credit_of", [account]),
+        readDesk("get_answered_count", [account]),
+      ]);
+      const found = parseLookup(lookupRaw);
+      const newest = found.slice(-MAX_FILED).reverse();
+      const resolved = await Promise.all(
+        newest.map(async (ref) => {
+          try {
+            const [answerRaw, questionRaw] = await Promise.all([
+              readDesk("get_answer_json", [ref.question_id, ref.index]),
+              readDesk("get_question_json", [ref.question_id]),
+            ]);
+            return {
+              ref,
+              answer: parseAnswer(answerRaw),
+              question: parseQuestion(questionRaw),
+            };
+          } catch {
+            return { ref, answer: null, question: null };
+          }
+        }),
+      );
+      if (!alive.current) {
+        return;
+      }
+      setRefs(found);
+      setFiled(resolved);
+      setCredit(parseCredit(creditRaw));
+      setAnswered(asNumber(answeredRaw));
+      setError(null);
+    } catch (caught) {
+      if (alive.current) {
+        setError(explainError(caught));
+      }
+    } finally {
+      if (alive.current) {
+        setLoading(false);
+      }
+    }
+  }, [account]);
+
+  useEffect(() => {
+    alive.current = true;
+    setLoading(true);
+    void refresh();
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, REFRESH_MS);
+    return () => {
+      alive.current = false;
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
+  return { refs, credit, answered, loading, error, refresh };
+}

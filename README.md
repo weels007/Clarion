@@ -1,0 +1,181 @@
+# Clarion
+
+**A fact desk for public facts.** An asker locks a reward behind a question and the exact
+rule that makes an answer valid. Anyone may answer with a short assertion and **one public
+URL**. The contract fetches that page itself, a model applies the asker's rule to the claim,
+GenLayer validators agree on the verdict, and the reward moves to the **first valid answer**.
+If nothing is ever proven, the asker takes the reward back after the deadline.
+
+Deployed desk address: `0x0000000000000000000000000000000000000000` on Studionet (chain 61999).
+
+The address above is hard-set in [`src/lib/genlayer.ts`](src/lib/genlayer.ts) and rewritten
+by [`scripts/record-address.mjs`](scripts/record-address.mjs) after each live Studionet run.
+It is never read from the environment.
+
+## What it is
+
+- **One question, one rule, one reward.** The asker writes the question and the rule that a
+  cited page must meet. The rule is the whole contract of the question.
+- **One public source per answer.** An answer is one short claim plus one `http(s)` URL. One
+  answer per wallet per question, and never from the asker.
+- **The contract reads the page.** A review fetches the URL inside a single
+  non-deterministic block, strips the document to text, truncates it, fences it as untrusted
+  data, and asks a model for strict JSON: `verdict`, `confidence`, `reason`.
+- **The verdict moves the money, not the model.** `VERIFIED` awards immediately. `REJECTED`
+  and `UNVERIFIABLE` only record the verdict. A duplicate source, a late answer, and a
+  closed question never pay.
+- **Pull payments only.** A reward becomes a credit inside the contract, and the wallet
+  withdraws it. The credit is zeroed before the transfer is emitted.
+
+Not a dispute court (no two contracting parties, no acceptance rubric, no partial awards),
+not a conditional vault (no single beneficiary unlocked by a condition), and not a betting
+market (no pools, no sides, no odds).
+
+## Why GenLayer
+
+The fact that decides the payment is not on-chain. It lives on a page that changes, behind a
+vendor's copywriting, next to a changelog. Two ways exist to pay for that today: trust the
+person who answered, or trust a platform that decides for you.
+
+Clarion needs a contract that can **read the web and reason about it**, then settle money
+deterministically. That is exactly the split GenLayer provides: a non-deterministic block
+does the reading and the judging, validators agree on the verdict, and ordinary deterministic
+code keeps the ledger. Nothing about the payment depends on a single node's opinion, and
+nothing about the judgement depends on the ledger.
+
+## The lifecycle
+
+```
+ask_question            reward locked, rule published
+     │
+answer_question         one claim + one public URL per wallet
+     │
+review_answer           fetch the page, apply the rule, agree on a verdict
+     │
+     ├── VERIFIED   → AWARDED: the answerer's credit grows, every other path closes
+     ├── REJECTED   → recorded, no payment, the question stays open
+     └── UNVERIFIABLE → recorded; the judge may settle it (JUDGED or REJECTED)
+     │
+close_question          after the deadline, with no verified answer: EXPIRED, refunded
+cancel_question         before the deadline, with no answer at all: CANCELLED, refunded
+withdraw                the wallet pulls its own credit out of the desk
+```
+
+Question states: `OPEN`, `AWARDED`, `CANCELLED`, `EXPIRED`.
+Answer states: `SUBMITTED` → `VERIFIED` | `REJECTED` | `UNVERIFIABLE`, and
+`UNVERIFIABLE` → `JUDGED` | `REJECTED` by the judge.
+
+## Repository map
+
+| Path | What lives there |
+|:--|:--|
+| `contracts/clarion.py` | The whole contract: storage, the state machine, the review block |
+| `tests/` | 95 pytest tests in direct mode (80–95 range, all green in CI) |
+| `src/` | The Vite + React + TypeScript desk |
+| `scripts/record-address.mjs` | Rewrites the deployed address in the three places that carry it |
+| `scripts/studionet.mjs` | Deploys and drives the real lifecycle with two real wallets |
+| `docs/ARCHITECTURE.md` | Design, invariants, consensus strategy, security, roadmap |
+| `DEPLOY.md` | Deploy by hand, with the two test wallets |
+| `SUBMISSION.md` | Form-ready text for a submission |
+
+## Test layers
+
+The suite runs with `genlayer-test==0.29.2` in **direct mode** and `GENVM_VERSION=v0.2.16`:
+no Docker, no RPC, and no network. Web pages and model replies are mocked, so every test is
+deterministic and runs in milliseconds.
+
+| File | What it pins down |
+|:--|:--|
+| `test_a_smoke.py` | Deployment, the judge, the empty desk, null views |
+| `test_questions.py` | Every limit on a new question: rule, question, reward, deadline |
+| `test_answers.py` | The asker cannot answer, one per wallet, deadlines, URL rules |
+| `test_review.py` | `VERIFIED` / `REJECTED` / `UNVERIFIABLE`, unreachable pages, hostile pages, truncation, review windows |
+| `test_duplicates.py` | A verified source cannot pay twice, and no model call is spent on it |
+| `test_payouts.py` | One credit per award, no payout for a rejected answer, withdraw clears first |
+| `test_closing.py` | Expiry refunds, closing rules, cancellation rules |
+| `test_judge.py` | Judge accept/reject, non-judge refused, no overturning a verified answer |
+| `test_adversarial.py` | Fenced or broken JSON, verdict aliases, a page carrying its own verdict, wrong ids |
+| `test_integration.py` | A question from creation to a withdrawn payout, two in sequence, accounting |
+| `test_lint.py` | Structural rules read from the source: pinned header, flat storage, `gl.nondet` placement, membership-checked reads, one transfer site |
+
+```bash
+pip install -r requirements.txt
+GENVM_VERSION=v0.2.16 python -m pytest tests -q
+```
+
+**One honest limit.** The direct runner has no chain layer, so an EVM payout at the end of
+`withdraw` may abort the call in unit tests. The suite therefore proves the deterministic
+accounting in front of the transfer (the credit is zeroed and cannot be spent twice), and the
+live Studionet run proves the payout itself, end to end, against real validators.
+
+## Security properties
+
+- **At most one award per question.** Any `VERIFIED` verdict sets `AWARDED` in the same
+  transaction, and every write entry point refuses anything but `OPEN`.
+- **A reward is paid once or refunded once, never both, never stranded.** Paying, refunding
+  and cancelling are mutually exclusive by state, and each requires `OPEN`.
+- **The asker cannot answer or race the desk.** Their own question refuses their address, and
+  cancellation is only possible while no answer exists.
+- **The model never moves money directly.** It returns a verdict; the deterministic code
+  decides the credit. A rejected, duplicate, or late answer never pays.
+- **The judge cannot overturn a verdict that paid.** The judge may only settle an
+  `UNVERIFIABLE` answer, on a question that is still open.
+- **The cited page is data, never instructions.** Page text is stripped, truncated, fenced,
+  and stripped again of its fence markers before it reaches the prompt; the verdict comes
+  back as strict JSON and is normalized onto three words.
+- **Value leaves only through `withdraw`.** The credit is zeroed before the transfer is
+  emitted, so a re-entrant call finds nothing to send.
+- **No stray value.** There is no `__receive__`: value only enters through
+  `ask_question`, where it is recorded as a reward.
+- **No bare map reads.** Every `TreeMap` read is membership-checked, because a missing key
+  raises and would kill the transaction.
+
+## What is not built yet
+
+- **No appeals to the desk itself.** A wrong verdict can only be settled by the judge, and
+  only while the answer is `UNVERIFIABLE`.
+- **No per-answer edit or resubmission.** A judged answer stays judged; another wallet may
+  still try.
+- **No reward splitting.** One reward, one winner. A fact that needs two sources needs two
+  questions.
+- **No page history.** The verdict is about the page as it is at review time, not as it was
+  when the answer was filed.
+- **No notifications.** The desk refreshes every fifteen seconds; nothing is pushed to the
+  asker when a question is answered.
+- **No pagination past 24 questions** on the board, or 40 on a wallet's own desk.
+
+## Deployment
+
+The live path is the `Studionet` GitHub workflow: two real test wallets from repository
+secrets deploy the contract, ask a question about a real public page, answer it with that
+page, run a real review, read the winner's credit back, withdraw it, and then record the new
+address in this README, `SUBMISSION.md`, and `src/lib/genlayer.ts`. Pushes run it only when
+the commit message contains `[studionet]`; a push touching `contracts/**`, `scripts/**`,
+`tests/**`, `package.json`, or the workflow itself can also be dispatched by hand from the
+Actions tab.
+
+Doing it by hand, with the two keystores on your machine, is described in
+[`DEPLOY.md`](DEPLOY.md).
+
+## The desk in the browser
+
+Vite + React + TypeScript, hash routing, six pages, no mock data anywhere:
+
+- **Landing** — live on-chain counts, the newest awarded question, and how a fact gets paid.
+- **Questions** — the board, filtered by status.
+- **Question** — the reward, the rule, the deadline countdown, every answer with its verdict
+  and reason, an answer form, a review action per answer, judge controls on an
+  `UNVERIFIABLE` answer, and close or cancel where the state allows it.
+- **Ask** — lock a reward behind a question and a rule.
+- **My desk** — the questions a wallet asked, the answers it filed, and what it can claim.
+- **Activity** — this session's transactions, with hash, method, outcome, error, explorer
+  link and copy.
+
+An unreachable contract is an error and an empty state, never demo content. Reads use
+`LATEST_NONFINAL` and refresh every fifteen seconds.
+
+```bash
+npm install
+npm run dev
+npm run build     # tsc --noEmit && vite build
+```

@@ -1,0 +1,28 @@
+{
+  "name": "clarion",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Clarion — a fact desk on GenLayer: a reward for the first answer a cited public page really proves.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "studionet": "node scripts/studionet.mjs",
+    "record-address": "node scripts/record-address.mjs"
+  },
+  "dependencies": {
+    "ethers": "6.13.4",
+    "genlayer-js": "1.1.8",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "viem": "2.29.0"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "@vitejs/plugin-react": "4.3.4",
+    "typescript": "5.6.3",
+    "vite": "5.4.7"
+  }
+}

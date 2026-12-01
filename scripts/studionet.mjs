@@ -1,0 +1,490 @@
+#!/usr/bin/env node
+/**
+ * Deploy Clarion to Studionet and drive the real desk lifecycle against real
+ * validators, with two real test wallets.
+ *
+ * What it proves, in order:
+ *   1. the contract deploys, and its code really exists at the reported address
+ *      (a broken deploy leaves a Ghost, whose writes are silent no-ops);
+ *   2. wallet A asks a question about a real public page, locking a reward;
+ *   3. wallet B answers it with that page;
+ *   4. a review runs the real web fetch and the real model path;
+ *   5. the winner's credit is read back, and `withdraw` clears it;
+ *   6. with `refund_check`, a second question closes after its one hour minimum
+ *      deadline and the reward returns to the asker.
+ *
+ * Wallets come from CLARION_TESTER1_KEYSTORE / CLARION_TESTER1_PASSWORD and the
+ * TESTER2 pair, or from wallet/<name>-keystore.json + wallet/<name>.password
+ * (WALLET_DIR overrides the folder). No key is ever printed.
+ */
+
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Wallet } from "ethers";
+import { createAccount, createClient } from "genlayer-js";
+import { studionet } from "genlayer-js/chains";
+import {
+  ExecutionResult,
+  TransactionHashVariant,
+  TransactionStatus,
+} from "genlayer-js/types";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..");
+const POLL_MS = 10_000;
+const MAX_POLLS = 60;
+const GEN = 10n ** 18n;
+
+const QUESTION = "What does the example.com page say this domain is for?";
+const RULE =
+  "The page must state that this domain is for use in illustrative examples in documents.";
+const CLAIM = "The domain is for use in illustrative examples in documents.";
+const SOURCE_URL = "https://example.com";
+
+function note(message) {
+  console.log(`\n[clarion] ${message}`);
+}
+
+function readConfig() {
+  const env = process.env;
+  return {
+    walletDir: env.WALLET_DIR ?? path.join(ROOT, "wallet"),
+    reward: GEN,
+    refundCheck: env.CLARION_REFUND_CHECK === "1",
+    hardening: env.CLARION_HARDENING === "1",
+  };
+}
+
+async function loadKeystore(name) {
+  const upper = name.toUpperCase();
+  const secretJson = process.env[`CLARION_${upper}_KEYSTORE`];
+  const secretPassword = process.env[`CLARION_${upper}_PASSWORD`];
+  if (
+    typeof secretJson === "string" &&
+    secretJson.trim().length > 0 &&
+    typeof secretPassword === "string"
+  ) {
+    return { keystore: secretJson, password: secretPassword, source: `secret ${upper}` };
+  }
+
+  const dir = process.env.WALLET_DIR ?? path.join(ROOT, "wallet");
+  const keystorePath = path.join(dir, `${name}-keystore.json`);
+  const passwordPath = path.join(dir, `${name}.password`);
+  if (existsSync(keystorePath) && existsSync(passwordPath)) {
+    return {
+      keystore: await readFile(keystorePath, "utf8"),
+      password: (await readFile(passwordPath, "utf8")).trim(),
+      source: keystorePath,
+    };
+  }
+
+  throw new Error(
+    `No keystore for ${name}. Add repository secrets CLARION_${upper}_KEYSTORE and ` +
+      `CLARION_${upper}_PASSWORD, or place ${keystorePath} and ${passwordPath} on this machine.`,
+  );
+}
+
+async function loadWallet(name) {
+  const loaded = await loadKeystore(name);
+  const wallet = await Wallet.fromEncryptedJson(loaded.keystore, loaded.password);
+  const client = createClient({
+    chain: studionet,
+    account: createAccount(wallet.privateKey),
+  });
+  note(`${name} ready: ${wallet.address} (keystore from ${loaded.source})`);
+  return { name, address: wallet.address, client };
+}
+
+function assertExecuted(receipt, label, hash) {
+  const status = receipt?.statusName ?? receipt?.status;
+  const execution = receipt?.txExecutionResultName ?? receipt?.txExecutionResult;
+  if (status === "UNDETERMINED") {
+    throw new Error(`${label}: validators could not agree (tx ${hash})`);
+  }
+  if (execution === ExecutionResult.FINISHED_WITH_ERROR || execution === "FINISHED_WITH_ERROR") {
+    throw new Error(`${label}: the contract call failed (tx ${hash})`);
+  }
+  if (execution === ExecutionResult.NOT_VOTED || execution === "NOT_VOTED") {
+    throw new Error(`${label}: execution never produced a result (tx ${hash})`);
+  }
+}
+
+async function waitFor(client, hash, label) {
+  const receipt = await client.waitForTransactionReceipt({
+    hash,
+    status: TransactionStatus.ACCEPTED,
+    interval: POLL_MS,
+    retries: MAX_POLLS,
+  });
+  assertExecuted(receipt, label, hash);
+  console.log(`[clarion] ${label}: settled (${hash})`);
+  return receipt;
+}
+
+async function write(wallet, contractAddress, method, args, value, label) {
+  note(`${wallet.name} → ${method}${value > 0n ? ` (value ${value / GEN} GEN)` : ""}`);
+  const hash = await wallet.client.writeContract({
+    address: contractAddress,
+    functionName: method,
+    args,
+    value,
+  });
+  if (typeof hash !== "string" || !hash.startsWith("0x")) {
+    throw new Error(`${method} did not return a transaction hash`);
+  }
+  await waitFor(wallet.client, hash, label);
+  return hash;
+}
+
+async function readRaw(client, contractAddress, functionName, args = []) {
+  return client.readContract({
+    address: contractAddress,
+    functionName,
+    args,
+    transactionHashVariant: TransactionHashVariant.LATEST_NONFINAL,
+  });
+}
+
+function parseJson(value, label) {
+  if (typeof value !== "string") {
+    throw new Error(`${label} did not return JSON text`);
+  }
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error(`${label} returned text that is not JSON: ${value.slice(0, 120)}`);
+  }
+}
+
+async function readJson(client, contractAddress, functionName, args, label) {
+  return parseJson(await readRaw(client, contractAddress, functionName, args), label);
+}
+
+async function waitForCondition(label, attempts, probe) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const value = await probe();
+    if (value !== null && value !== undefined && value !== false) {
+      return value;
+    }
+    if (attempt < attempts) {
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+    }
+  }
+  throw new Error(`${label}: condition never became true`);
+}
+
+function extractAddress(receipt) {
+  const candidates = [
+    receipt?.data?.contractAddress,
+    receipt?.txDataDecoded?.contractAddress,
+    receipt?.contractAddress,
+    receipt?.to_address,
+    receipt?.recipient,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && /^0x[0-9a-fA-F]{40}$/.test(candidate)) {
+      return candidate.toLowerCase();
+    }
+  }
+  const seen = Object.keys(receipt ?? {}).join(", ");
+  throw new Error(`The deploy receipt has no contract address. Fields: ${seen}`);
+}
+
+async function deployDesk(tester1) {
+  note("deploying contracts/clarion.py with the judge set to tester1");
+  const code = await readFile(path.join(ROOT, "contracts", "clarion.py"), "utf8");
+  const hash = await tester1.client.deployContract({ code, args: [tester1.address] });
+  const receipt = await waitFor(tester1.client, hash, "deploy");
+
+  let address = extractAddress(receipt);
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address) || /^0x0{40}$/.test(address)) {
+    throw new Error(`The deploy reported an unusable address: ${address}`);
+  }
+
+  note(`verifying that code really exists at ${address}`);
+  const deployedCode = await tester1.client.getContractCode(address);
+  if (typeof deployedCode !== "string" || !deployedCode.includes("class Clarion")) {
+    throw new Error(
+      "No Clarion code at the reported address: the deploy left a ghost, and its writes " +
+        "would be silent no-ops. Refusing to continue.",
+    );
+  }
+
+  const judge = await readRaw(tester1.client, address, "get_judge");
+  if (typeof judge !== "string" || judge.toLowerCase() !== tester1.address.toLowerCase()) {
+    throw new Error(`The judge is ${judge}, expected ${tester1.address}`);
+  }
+
+  return { address, hash };
+}
+
+async function askAndAnswer(tester1, tester2, address, reward) {
+  const before = Number(await readRaw(tester1.client, address, "get_question_count"));
+  const deadline = Math.floor(Date.now() / 1000) + 60 * 60 + 600;
+
+  await write(
+    tester1,
+    address,
+    "ask_question",
+    [QUESTION, RULE, deadline],
+    reward,
+    "ask",
+  );
+
+  const questionId = await waitForCondition("the new question", 10, async () => {
+    const count = Number(await readRaw(tester1.client, address, "get_question_count"));
+    return count > before ? `q-${count}` : null;
+  });
+  note(`question opened: ${questionId}`);
+
+  const question = await readJson(
+    tester1.client,
+    address,
+    "get_question_json",
+    [questionId],
+    `${questionId} json`,
+  );
+  if (question === null || question.status !== "OPEN") {
+    throw new Error(`${questionId} is not open after being asked`);
+  }
+  if (question.reward !== String(reward)) {
+    throw new Error(`${questionId} locked ${question.reward} wei, expected ${reward}`);
+  }
+
+  await write(
+    tester2,
+    address,
+    "answer_question",
+    [questionId, CLAIM, SOURCE_URL],
+    null,
+    "answer",
+  );
+
+  const answer = await waitForCondition("the answer", 10, async () => {
+    const record = await readJson(
+      tester1.client,
+      address,
+      "get_answer_json",
+      [questionId, 0],
+      "answer json",
+    );
+    return record === null ? null : record;
+  });
+  if (answer.status !== "SUBMITTED") {
+    throw new Error(`The answer is ${answer.status}, expected SUBMITTED`);
+  }
+  if (answer.answerer.toLowerCase() !== tester2.address.toLowerCase()) {
+    throw new Error(`The answer was filed by ${answer.answerer}, expected ${tester2.address}`);
+  }
+
+  return { questionId, deadline };
+}
+
+async function reviewAnswer(tester1, address, questionId) {
+  note("reviewing the answer: real web fetch plus real model, through validators");
+  await write(tester1, address, "review_answer", [questionId, 0], null, "review");
+
+  const answer = await waitForCondition("a verdict", 12, async () => {
+    const record = await readJson(
+      tester1.client,
+      address,
+      "get_answer_json",
+      [questionId, 0],
+      "answer json",
+    );
+    return record !== null && record.status !== "SUBMITTED" ? record : null;
+  });
+  note(`verdict: ${answer.status} — ${answer.reason}`);
+  return answer;
+}
+
+async function payAndWithdraw(tester1, tester2, address, questionId, reward) {
+  const credit = await waitForCondition("the winner's credit", 10, async () => {
+    const value = await readRaw(tester2.client, address, "get_credit_of", [tester2.address]);
+    const amount = BigInt(String(value));
+    return amount >= reward ? amount : null;
+  });
+  note(`winner credit: ${credit} wei`);
+  if (credit !== reward) {
+    throw new Error(`The winner holds ${credit} wei, expected exactly ${reward}`);
+  }
+
+  await write(tester2, address, "withdraw", [], null, "withdraw");
+
+  const after = await waitForCondition("the cleared credit", 10, async () => {
+    const value = await readRaw(tester2.client, address, "get_credit_of", [tester2.address]);
+    return BigInt(String(value)) === 0n ? "cleared" : null;
+  });
+  note(`withdraw: ${after}`);
+
+  const question = await readJson(
+    tester2.client,
+    address,
+    "get_question_json",
+    [questionId],
+    "question json",
+  );
+  if (question.status !== "AWARDED") {
+    throw new Error(`${questionId} is ${question.status} after a verified review`);
+  }
+  if (question.winner_index !== 0) {
+    throw new Error(`${questionId} names winner ${question.winner_index}, expected 0`);
+  }
+}
+
+async function hardeningChecks(tester1, tester2, address, questionId, reward) {
+  note("hardening: a judged answer cannot be judged again, and a spent credit cannot be spent");
+
+  let refused = false;
+  try {
+    await write(tester1, address, "review_answer", [questionId, 0], null, "second review");
+  } catch (error) {
+    refused = true;
+    console.log(`[clarion] second review refused as expected: ${error.message}`);
+  }
+  if (!refused) {
+    throw new Error("A second review of an awarded answer was accepted");
+  }
+
+  refused = false;
+  try {
+    await write(tester2, address, "withdraw", [], null, "second withdraw");
+  } catch (error) {
+    refused = true;
+    console.log(`[clarion] second withdraw refused as expected: ${error.message}`);
+  }
+  if (!refused) {
+    throw new Error("A second withdraw paid out again");
+  }
+
+  const stats = await readJson(tester1.client, address, "get_stats", [], "stats");
+  if (stats.total_paid !== String(reward)) {
+    throw new Error(`total_paid is ${stats.total_paid}, expected ${reward}`);
+  }
+  note(`stats after the award: ${JSON.stringify(stats)}`);
+}
+
+async function refundCheck(tester1, address, reward, config) {
+  note("refund path: a second question with the one hour minimum deadline");
+  const deadline = Math.floor(Date.now() / 1000) + 3_600 + 30;
+
+  await write(
+    tester1,
+    address,
+    "ask_question",
+    [
+      "What does the example.com page say about illustrative examples?",
+      RULE,
+      deadline,
+    ],
+    reward,
+    "ask (refund path)",
+  );
+
+  const questionId = await waitForCondition("the second question", 10, async () => {
+    const count = Number(await readRaw(tester1.client, address, "get_question_count"));
+    return count > 0 ? `q-${count}` : null;
+  });
+  note(`second question opened: ${questionId}`);
+
+  const waitMs = Math.max(0, (deadline - Math.floor(Date.now() / 1000)) * 1000) + 90_000;
+  const minutes = Math.ceil(waitMs / 60_000);
+  note(`waiting ${minutes} minutes for the deadline plus the review grace to pass`);
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
+
+  await write(tester1, address, "close_question", [questionId], null, "close");
+
+  const question = await readJson(
+    tester1.client,
+    address,
+    "get_question_json",
+    [questionId],
+    "question json",
+  );
+  if (question.status !== "EXPIRED") {
+    throw new Error(`${questionId} is ${question.status}, expected EXPIRED`);
+  }
+
+  const credit = await waitForCondition("the asker's refund", 10, async () => {
+    const value = await readRaw(tester1.client, address, "get_credit_of", [tester1.address]);
+    return BigInt(String(value)) >= reward ? BigInt(String(value)) : null;
+  });
+  note(`refund credit: ${credit} wei`);
+  if (credit !== reward) {
+    throw new Error(`The asker holds ${credit} wei, expected exactly ${reward}`);
+  }
+
+  if (config.hardening) {
+    await write(tester1, address, "withdraw", [], null, "withdraw (refund)");
+    const cleared = await waitForCondition("the cleared refund credit", 10, async () => {
+      const value = await readRaw(tester1.client, address, "get_credit_of", [tester1.address]);
+      return BigInt(String(value)) === 0n ? "cleared" : null;
+    });
+    note(`refund withdraw: ${cleared}`);
+  }
+}
+
+async function main() {
+  const config = readConfig();
+  const tester1 = await loadWallet("tester1");
+  const tester2 = await loadWallet("tester2");
+
+  if (tester1.address.toLowerCase() === tester2.address.toLowerCase()) {
+    throw new Error("Both keystores decrypt to the same wallet");
+  }
+
+  const deployed = await deployDesk(tester1);
+  const asked = await askAndAnswer(tester1, tester2, deployed.address, config.reward);
+  const verdict = await reviewAnswer(tester1, deployed.address, asked.questionId);
+
+  if (verdict.status !== "VERIFIED") {
+    throw new Error(
+      `The live review returned ${verdict.status} (${verdict.reason}). The desk did not pay ` +
+        "for a fact that the page plainly states, so this run failed on purpose. No address " +
+        "was recorded.",
+    );
+  }
+
+  await payAndWithdraw(tester1, tester2, deployed.address, asked.questionId, config.reward);
+
+  if (config.hardening) {
+    await hardeningChecks(
+      tester1,
+      tester2,
+      deployed.address,
+      asked.questionId,
+      config.reward,
+    );
+  }
+
+  if (config.refundCheck) {
+    await refundCheck(tester1, deployed.address, config.reward, config);
+  }
+
+  const stats = await readJson(tester1.client, deployed.address, "get_stats", [], "stats");
+  note(`desk stats: ${JSON.stringify(stats)}`);
+
+  await mkdir(path.join(ROOT, "artifacts"), { recursive: true });
+  const artifact = {
+    address: deployed.address,
+    deployTx: deployed.hash,
+    questionId: asked.questionId,
+    stats,
+    recordedAt: new Date().toISOString(),
+  };
+  await writeFile(
+    path.join(ROOT, "artifacts", "studionet.json"),
+    `${JSON.stringify(artifact, null, 2)}\n`,
+    "utf8",
+  );
+
+  console.log(`\n[clarion] CONTRACT_ADDRESS=${deployed.address}`);
+  console.log("[clarion] the desk lifecycle ran end to end on Studionet");
+}
+
+main().catch((error) => {
+  console.error(`\n[clarion] failed: ${error.message}`);
+  process.exitCode = 1;
+});

@@ -1,0 +1,73 @@
+name: Studionet
+
+on:
+  workflow_dispatch:
+    inputs:
+      refund_check:
+        description: "Also run the refund path (waits about 65 minutes for the one hour minimum deadline)"
+        type: boolean
+        default: false
+      hardening_checks:
+        description: "Also check that a judged answer and a spent credit cannot be reused"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "contracts/**"
+      - "scripts/**"
+      - "tests/**"
+      - "package.json"
+      - ".github/workflows/studionet.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: studionet
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Deploy and drive the desk live
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[studionet]')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Deploy and drive the lifecycle against real validators
+        env:
+          CLARION_TESTER1_KEYSTORE: ${{ secrets.CLARION_TESTER1_KEYSTORE }}
+          CLARION_TESTER1_PASSWORD: ${{ secrets.CLARION_TESTER1_PASSWORD }}
+          CLARION_TESTER2_KEYSTORE: ${{ secrets.CLARION_TESTER2_KEYSTORE }}
+          CLARION_TESTER2_PASSWORD: ${{ secrets.CLARION_TESTER2_PASSWORD }}
+          CLARION_REFUND_CHECK: ${{ inputs.refund_check && '1' || '' }}
+          CLARION_HARDENING: ${{ inputs.hardening_checks && '1' || '' }}
+        run: node scripts/studionet.mjs
+
+      - name: Record the deployed address in the repository
+        run: node scripts/record-address.mjs
+
+      - name: Commit the recorded address
+        run: |
+          if git diff --quiet -- src/lib/genlayer.ts README.md SUBMISSION.md; then
+            echo "No address change to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/lib/genlayer.ts README.md SUBMISSION.md
+          git commit -m "Record the Clarion desk address"
+          git push
