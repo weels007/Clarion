@@ -136,21 +136,41 @@ function executionState(receipt) {
 }
 
 /**
- * The leader receipt's `result` is base64: one result-code byte, then the
- * contract's own message. 0x01 is a user error, 0x02 means the validator
- * stayed idle, so the text is what follows the first byte.
+ * The leader receipt's `result` is one result-code byte followed by the
+ * contract's own message. 0x01 is a user error and 0x02 means the validator
+ * stayed idle. The node serves it base64 over its JSON API and the SDK may
+ * hand it over as hex, so both are tried, and only a payload with a real
+ * word in it counts.
  */
 function decodeReceiptResult(value) {
   if (typeof value !== "string" || value.trim() === "") {
     return "";
   }
-  try {
-    const bytes = Buffer.from(value, "base64");
-    const body = bytes[0] === 1 || bytes[0] === 2 ? bytes.subarray(1) : bytes;
-    return body.toString("utf8").replace(/[^\x20-\x7e\n]+/g, " ").trim();
-  } catch {
-    return "";
+  const text = value.trim();
+  const payloads = [];
+  if (text.startsWith("0x")) {
+    try {
+      payloads.push(Buffer.from(text.slice(2), "hex"));
+    } catch {
+      // not hex, fall through to base64
+    }
   }
+  try {
+    payloads.push(Buffer.from(text, "base64"));
+  } catch {
+    // not base64 either
+  }
+  for (const bytes of payloads) {
+    if (bytes.length === 0) {
+      continue;
+    }
+    const body = bytes[0] === 1 || bytes[0] === 2 ? bytes.subarray(1) : bytes;
+    const decoded = body.toString("utf8").replace(/[^\x20-\x7e\n]+/g, " ").trim();
+    if (/[A-Za-z]{3,}/.test(decoded)) {
+      return decoded;
+    }
+  }
+  return "";
 }
 
 /**
@@ -203,6 +223,8 @@ async function failureNote(client, hash) {
         if (found === "") {
           found = message;
         }
+      } else {
+        note(`a leader result could not be read as text: ${String(receipt?.result).slice(0, 48)}`);
       }
     }
   } catch (error) {
