@@ -167,7 +167,9 @@ asker withdraws it. The one check that has to wait is the deadline close, becaus
 `close_question` refuses until a question's deadline has passed and a deadline is at least an
 hour ahead when the question is asked. That one stays behind `[refund]` (or the
 `refund_check` input) and takes about 65 minutes. `[hardening]` (or `hardening_checks`) adds
-the two refusals: a review of an awarded answer, and a second withdraw of a spent credit.
+the two refusals: a review of an awarded answer, and a second withdraw of a spent credit. Both
+markers are read from the subject line of the commit only, so a commit body that mentions
+`[refund]` in prose cannot start an hour-long run.
 
 Doing it by hand, with the two keystores on your machine, is described in
 [`DEPLOY.md`](DEPLOY.md).

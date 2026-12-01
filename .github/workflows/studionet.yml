@@ -49,17 +49,29 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      # The optional live checks are read from the subject line only, so a commit
+      # body that mentions [refund] in prose cannot start an hour-long run.
+      - name: Read the live-check markers
+        id: markers
+        run: |
+          subject=$(git log -1 --format=%s)
+          refund=""
+          hardening=""
+          case "$subject" in *"[refund]"*) refund="1" ;; esac
+          case "$subject" in *"[hardening]"*) hardening="1" ;; esac
+          echo "refund=$refund" >> "$GITHUB_OUTPUT"
+          echo "hardening=$hardening" >> "$GITHUB_OUTPUT"
+          echo "subject: $subject"
+          echo "refund=$refund hardening=$hardening"
+
       - name: Deploy and drive the lifecycle against real validators
         env:
           CLARION_TESTER1_KEYSTORE: ${{ secrets.CLARION_TESTER1_KEYSTORE }}
           CLARION_TESTER1_PASSWORD: ${{ secrets.CLARION_TESTER1_PASSWORD }}
           CLARION_TESTER2_KEYSTORE: ${{ secrets.CLARION_TESTER2_KEYSTORE }}
           CLARION_TESTER2_PASSWORD: ${{ secrets.CLARION_TESTER2_PASSWORD }}
-          # Either the manual inputs or a commit marker: a push whose message
-          # carries [refund] or [hardening] runs those live checks too, so a
-          # push can ask for them without a dispatch.
-          CLARION_REFUND_CHECK: "${{ (inputs.refund_check || contains(github.event.head_commit.message, '[refund]')) && '1' || '' }}"
-          CLARION_HARDENING: "${{ (inputs.hardening_checks || contains(github.event.head_commit.message, '[hardening]')) && '1' || '' }}"
+          CLARION_REFUND_CHECK: "${{ inputs.refund_check && '1' || steps.markers.outputs.refund }}"
+          CLARION_HARDENING: "${{ inputs.hardening_checks && '1' || steps.markers.outputs.hardening }}"
         run: node scripts/studionet.mjs
 
       - name: Record the deployed address in the repository
