@@ -119,17 +119,36 @@ async function reportBalance(wallet, reward) {
   }
 }
 
-function assertExecuted(receipt, label, hash) {
+/**
+ * A settled transaction can still have failed to execute, and a deploy that
+ * failed to execute leaves nothing at the address it names. Only
+ * FINISHED_WITH_RETURN counts as success.
+ */
+function executionState(receipt) {
   const status = receipt?.statusName ?? receipt?.status;
   const execution = receipt?.txExecutionResultName ?? receipt?.txExecutionResult;
-  if (status === "UNDETERMINED") {
-    throw new Error(`${label}: validators could not agree (tx ${hash})`);
-  }
-  if (execution === ExecutionResult.FINISHED_WITH_ERROR || execution === "FINISHED_WITH_ERROR") {
-    throw new Error(`${label}: the contract call failed (tx ${hash})`);
-  }
-  if (execution === ExecutionResult.NOT_VOTED || execution === "NOT_VOTED") {
-    throw new Error(`${label}: execution never produced a result (tx ${hash})`);
+  const ok =
+    execution === ExecutionResult.FINISHED_WITH_RETURN ||
+    execution === "FINISHED_WITH_RETURN" ||
+    execution === 1;
+  return { status, execution, ok };
+}
+
+/** Print the executor's own words for a transaction that did not succeed. */
+async function traceNote(client, hash) {
+  try {
+    const trace = await client.debugTraceTransaction({ hash });
+    const stderr = typeof trace?.stderr === "string" ? trace.stderr.trim() : "";
+    const stdout = typeof trace?.stdout === "string" ? trace.stdout.trim() : "";
+    note(`result_code: ${trace?.result_code}`);
+    if (stdout !== "") {
+      note(`stdout: ${stdout.slice(0, 300)}`);
+    }
+    if (stderr !== "") {
+      note(`stderr: ${stderr.slice(0, 900)}`);
+    }
+  } catch (error) {
+    note(`no execution trace available: ${firstLine(error)}`);
   }
 }
 
@@ -140,7 +159,12 @@ async function waitFor(client, hash, label) {
     interval: POLL_MS,
     retries: MAX_POLLS,
   });
-  assertExecuted(receipt, label, hash);
+  const state = executionState(receipt);
+  if (!state.ok) {
+    note(`${label}: status=${state.status} execution=${state.execution}`);
+    await traceNote(client, hash);
+    throw new Error(`${label}: the transaction did not execute successfully (tx ${hash})`);
+  }
   console.log(`[clarion] ${label}: decided (${hash})`);
   return receipt;
 }
@@ -155,7 +179,12 @@ async function waitForFinal(client, hash, label) {
     typeof client.waitForFinalization === "function"
       ? await client.waitForFinalization({ hash })
       : await client.waitForTransactionReceipt({ hash, waitUntil: "finalized" });
-  assertExecuted(receipt, label, hash);
+  const state = executionState(receipt);
+  if (!state.ok) {
+    note(`${label}: status=${state.status} execution=${state.execution}`);
+    await traceNote(client, hash);
+    throw new Error(`${label}: the transaction did not execute successfully (tx ${hash})`);
+  }
   console.log(`[clarion] ${label}: finalized (${hash})`);
   return receipt;
 }
