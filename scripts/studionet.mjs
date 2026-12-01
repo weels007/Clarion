@@ -227,16 +227,20 @@ function dump(label, value) {
 /**
  * Studionet runs the fee-aware consensus line, where a deploy or a write
  * without a fee budget is rejected before it is sent. Unused budget is
- * refunded at finalization, so the budget is generous; a review runs a real
- * web fetch and a real model call on every validator.
+ * refunded at finalization.
+ *
+ * The allocation is a phase timeout in seconds, and the node only accepts
+ * 30 to 600: asking for more is rejected with PhaseTimeoutOutOfBounds. A
+ * review gets the whole ten minutes, because it runs a real web fetch and a
+ * real model call on the leader and on every validator.
  */
 const LIGHT_ALLOCATION = {
   leaderTimeunitsAllocation: 125n,
   validatorTimeunitsAllocation: 250n,
 };
 const REVIEW_ALLOCATION = {
-  leaderTimeunitsAllocation: 2_000n,
-  validatorTimeunitsAllocation: 4_000n,
+  leaderTimeunitsAllocation: 600n,
+  validatorTimeunitsAllocation: 600n,
 };
 const HEAVY_METHODS = new Set(["review_answer", "withdraw"]);
 

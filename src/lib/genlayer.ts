@@ -24,17 +24,19 @@ export const REFRESH_MS = 15_000;
 /**
  * The fee posture each call is funded with. Studionet is on the fee-aware
  * consensus line, where a write without a fee budget is rejected before it is
- * sent; unused budget is refunded when the transaction finalizes. A review runs
- * a real web fetch and a real model call on every validator, so it is funded
- * far above the light writes.
+ * sent; unused budget is refunded when the transaction finalizes.
+ *
+ * The allocation is a phase timeout in seconds and the node accepts 30 to 600
+ * only, so a review is funded at the ceiling: it runs a real web fetch and a
+ * real model call on the leader and on every validator.
  */
 const LIGHT_ALLOCATION = {
   leaderTimeunitsAllocation: 125n,
   validatorTimeunitsAllocation: 250n,
 };
 const REVIEW_ALLOCATION = {
-  leaderTimeunitsAllocation: 2_000n,
-  validatorTimeunitsAllocation: 4_000n,
+  leaderTimeunitsAllocation: 600n,
+  validatorTimeunitsAllocation: 600n,
 };
 
 const HEAVY_METHODS = new Set(["review_answer", "withdraw"]);
