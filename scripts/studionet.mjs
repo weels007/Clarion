@@ -136,17 +136,19 @@ function executionState(receipt) {
 }
 
 /**
- * The leader receipt's `result` is one result-code byte followed by the
- * contract's own message. 0x01 is a user error and 0x02 means the validator
- * stayed idle. The node serves it base64 over its JSON API and the SDK may
- * hand it over as hex, so both are tried, and only a payload with a real
- * word in it counts.
+ * One result-code byte followed by the contract's own words. The node serves
+ * that as base64 over its JSON API and as hex elsewhere, so both are tried, and
+ * only a payload with a real word in it counts.
  */
-function decodeReceiptResult(value) {
+function decodeTextPayload(value) {
   if (typeof value !== "string" || value.trim() === "") {
     return "";
   }
   const text = value.trim();
+  // A payload that already reads as words is the message itself.
+  if (/[A-Za-z]{2,}[ \t]+[A-Za-z]{2,}/.test(text)) {
+    return text.slice(0, 600);
+  }
   const payloads = [];
   if (text.startsWith("0x")) {
     try {
@@ -167,10 +169,50 @@ function decodeReceiptResult(value) {
     const body = bytes[0] === 1 || bytes[0] === 2 ? bytes.subarray(1) : bytes;
     const decoded = body.toString("utf8").replace(/[^\x20-\x7e\n]+/g, " ").trim();
     if (/[A-Za-z]{3,}/.test(decoded)) {
-      return decoded;
+      return decoded.slice(0, 600);
     }
   }
   return "";
+}
+
+/**
+ * The message a leader receipt carries. The node serves `result` as text, and
+ * the SDK hands it over already decoded, as an object. Both shapes are read,
+ * and only a payload with a real word in it counts.
+ */
+function receiptReason(value) {
+  if (value === null || value === undefined) {
+    return "";
+  }
+  if (typeof value === "string") {
+    return decodeTextPayload(value);
+  }
+  if (typeof value !== "object") {
+    return "";
+  }
+  for (const key of [
+    "message",
+    "error",
+    "user_error",
+    "reason",
+    "msg",
+    "text",
+    "detail",
+    "payload",
+    "data",
+  ]) {
+    const candidate = value[key];
+    if (typeof candidate === "string" && /[A-Za-z]{3,}/.test(candidate)) {
+      const decoded = decodeTextPayload(candidate);
+      return decoded !== "" ? decoded : candidate.trim().slice(0, 600);
+    }
+  }
+  try {
+    const text = JSON.stringify(value).replace(/[^\x20-\x7e\n]+/g, " ").trim();
+    return /[A-Za-z]{3,}/.test(text) ? text.slice(0, 240) : "";
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -217,14 +259,17 @@ async function failureNote(client, hash) {
       return found;
     }
     for (const receipt of receipts) {
-      const message = decodeReceiptResult(receipt?.result);
-      if (message !== "") {
-        note(`the desk said: ${message}`);
+      const reason = receiptReason(receipt?.result);
+      if (reason !== "") {
+        note(`the desk said: ${reason}`);
         if (found === "") {
-          found = message;
+          found = reason;
         }
       } else {
-        note(`a leader result could not be read as text: ${String(receipt?.result).slice(0, 48)}`);
+        note(
+          `a leader result could not be read as text: keys=${Object.keys(receipt ?? {}).join(",")} ` +
+            `result=${JSON.stringify(receipt?.result)?.slice(0, 120)}`,
+        );
       }
     }
   } catch (error) {
