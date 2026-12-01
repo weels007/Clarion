@@ -97,6 +97,28 @@ async function loadWallet(name) {
   return { name, address: wallet.address, client };
 }
 
+/**
+ * Best-effort balance report. The GenLayer RPC passes eth_* calls through, but
+ * a refused balance read must never be what stops a live run, so this only
+ * logs unless the reward itself cannot be covered.
+ */
+async function reportBalance(wallet, reward) {
+  let balance;
+  try {
+    balance = await wallet.client.getBalance({ address: wallet.address });
+    note(`${wallet.name} balance: ${balance / GEN} GEN`);
+  } catch (error) {
+    note(`${wallet.name} balance: could not be read (${error.message})`);
+    return;
+  }
+  if (balance < reward) {
+    throw new Error(
+      `${wallet.name} holds ${balance} wei, less than the ${reward} wei reward. ` +
+        "Top it up from the Studionet faucet and run this again.",
+    );
+  }
+}
+
 function assertExecuted(receipt, label, hash) {
   const status = receipt?.statusName ?? receipt?.status;
   const execution = receipt?.txExecutionResultName ?? receipt?.txExecutionResult;
@@ -435,6 +457,9 @@ async function main() {
   if (tester1.address.toLowerCase() === tester2.address.toLowerCase()) {
     throw new Error("Both keystores decrypt to the same wallet");
   }
+
+  await reportBalance(tester1, config.reward);
+  await reportBalance(tester2, 0n);
 
   const deployed = await deployDesk(tester1);
   const asked = await askAndAnswer(tester1, tester2, deployed.address, config.reward);
