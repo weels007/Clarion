@@ -163,13 +163,16 @@ function decodeReceiptResult(value) {
  * message the contract raised.
  */
 async function failureNote(client, hash) {
+  let found = "";
+
   try {
     const trace = await client.debugTraceTransaction({ hash });
     const stderr = typeof trace?.stderr === "string" ? trace.stderr.trim() : "";
     if (stderr !== "") {
       note(`stderr: ${stderr.slice(0, 600)}`);
+      found = stderr;
     }
-    return;
+    return found;
   } catch (error) {
     note(`no debug trace on this node: ${firstLine(error)}`);
   }
@@ -191,17 +194,21 @@ async function failureNote(client, hash) {
     const receipts = transaction?.consensus_data?.leader_receipt ?? [];
     if (receipts.length === 0) {
       note("the full receipt carries no leader receipt");
-      return;
+      return found;
     }
     for (const receipt of receipts) {
       const message = decodeReceiptResult(receipt?.result);
       if (message !== "") {
         note(`the desk said: ${message}`);
+        if (found === "") {
+          found = message;
+        }
       }
     }
   } catch (error) {
     note(`reading the leader receipt threw: ${firstLine(error)}`);
   }
+  return found;
 }
 
 async function waitFor(client, hash, label) {
@@ -214,8 +221,11 @@ async function waitFor(client, hash, label) {
   const state = executionState(receipt);
   if (!state.ok) {
     note(`${label}: status=${state.status} execution=${state.execution}`);
-    await failureNote(client, hash);
-    throw new Error(`${label}: the transaction did not execute successfully (tx ${hash})`);
+    const detail = await failureNote(client, hash);
+    throw new Error(
+      `${label}: the transaction did not execute successfully (tx ${hash})` +
+        (detail === "" ? "" : ` — ${detail}`),
+    );
   }
   console.log(`[clarion] ${label}: decided (${hash})`);
   return receipt;
@@ -249,8 +259,11 @@ async function waitForFinal(client, hash, label) {
   const state = executionState(receipt);
   if (!state.ok) {
     note(`${label}: status=${state.status} execution=${state.execution}`);
-    await failureNote(client, hash);
-    throw new Error(`${label}: the transaction did not execute successfully (tx ${hash})`);
+    const detail = await failureNote(client, hash);
+    throw new Error(
+      `${label}: the transaction did not execute successfully (tx ${hash})` +
+        (detail === "" ? "" : ` — ${detail}`),
+    );
   }
   console.log(`[clarion] ${label}: finalized (${hash})`);
   return receipt;
