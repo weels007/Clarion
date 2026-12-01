@@ -100,12 +100,15 @@ export function QuestionPage({ questionId }: { questionId: string }) {
   const isOpen = question.status === "OPEN";
   const beforeDeadline = nowSeconds <= question.deadline;
   const inReviewWindow = isOpen && nowSeconds <= question.deadline + CLOSE_GRACE_SECONDS;
-  const isAsker = session.account !== null && isSameAddress(session.account, question.asker);
-  const isJudge = session.account !== null && isSameAddress(session.account, desk.judge);
-  const alreadyAnswered =
-    session.account !== null &&
-    feed.answers.some((answer) => isSameAddress(session.account, answer.answerer));
-  const canAnswer = isOpen && beforeDeadline && !isAsker && !alreadyAnswered;
+  // A definite string keeps every check below readable inside callbacks.
+  const wallet = session.account ?? "";
+  const isAsker = isSameAddress(wallet, question.asker);
+  const isJudge = isSameAddress(wallet, desk.judge);
+  const alreadyAnswered = feed.answers.some((answer) =>
+    isSameAddress(wallet, answer.answerer),
+  );
+  const canAnswer =
+    isOpen && beforeDeadline && !isAsker && !alreadyAnswered && session.account !== null;
   const canCancel = isOpen && beforeDeadline && isAsker && question.answer_count === 0;
   const canClose = isOpen && !beforeDeadline;
   const left = countdown(question.deadline, now);
