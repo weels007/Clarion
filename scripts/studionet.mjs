@@ -200,12 +200,27 @@ async function waitFor(client, hash, label) {
  * The deploy has to be finalized before the node will serve its code: a
  * decided-but-not-final transaction is not visible to `gen_getContractCode`,
  * which is the check that catches a Ghost deploy.
+ *
+ * The wait is explicit (ten seconds a poll, up to ten minutes) because
+ * `waitForFinalization` uses its own, shorter, retry budget and a busy
+ * Studionet can leave a deploy pending well past it.
  */
 async function waitForFinal(client, hash, label) {
-  const receipt =
-    typeof client.waitForFinalization === "function"
-      ? await client.waitForFinalization({ hash })
-      : await client.waitForTransactionReceipt({ hash, waitUntil: "finalized" });
+  let receipt;
+  try {
+    receipt = await client.waitForTransactionReceipt({
+      hash,
+      waitUntil: "finalized",
+      interval: POLL_MS,
+      retries: MAX_POLLS,
+    });
+  } catch (error) {
+    if (typeof client.waitForFinalization !== "function") {
+      throw error;
+    }
+    note(`waiting through waitForFinalization instead: ${firstLine(error)}`);
+    receipt = await client.waitForFinalization({ hash });
+  }
   const state = executionState(receipt);
   if (!state.ok) {
     note(`${label}: status=${state.status} execution=${state.execution}`);
