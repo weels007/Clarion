@@ -212,6 +212,18 @@ function firstLine(error) {
   return line.trim();
 }
 
+/** Print a value from the node, bigints and all, bounded so a log stays short. */
+function dump(label, value) {
+  try {
+    const text = JSON.stringify(value, (_key, item) =>
+      typeof item === "bigint" ? `${item}n` : item,
+    );
+    note(`${label}: ${text === undefined ? "undefined" : text.slice(0, 1200)}`);
+  } catch (error) {
+    note(`${label}: could not be serialised (${firstLine(error)})`);
+  }
+}
+
 /**
  * Studionet runs the fee-aware consensus line, where a deploy or a write
  * without a fee budget is rejected before it is sent. Unused budget is
@@ -346,6 +358,24 @@ async function deployDesk(tester1) {
 
   const candidates = addressCandidates(receipt, decoded);
   note(`deploy address candidates: ${candidates.join(", ") || "(none)"}`);
+  dump("deploy receipt", receipt);
+  dump("decoded deploy transaction", decoded);
+  try {
+    const recent = await tester1.client.request({
+      method: "sim_getTransactionsForAddress",
+      params: [tester1.address, "from"],
+    });
+    if (Array.isArray(recent)) {
+      note(`recent transactions from tester1: ${recent.length}`);
+      for (const item of recent.slice(-2).reverse()) {
+        dump("recent transaction", item);
+      }
+    } else {
+      dump("recent transactions", recent);
+    }
+  } catch (error) {
+    note(`sim_getTransactionsForAddress unavailable: ${firstLine(error)}`);
+  }
   if (candidates.length === 0) {
     throw new Error(
       `The deploy transaction names no address. Fields: ${Object.keys(receipt ?? {}).join(", ")}`,
@@ -356,9 +386,12 @@ async function deployDesk(tester1) {
   // constructor was given. A Ghost answers nothing, and its writes are silent
   // no-ops, so this is the check that must not be skipped.
   let address = null;
-  for (const candidate of candidates) {
+  for (const [position, candidate] of candidates.entries()) {
+    // The first candidate gets three minutes: a fresh contract can take a
+    // while to appear in the node's state.
+    const attempts = position === 0 ? 18 : 4;
     try {
-      const judge = await retry(`judge at ${candidate}`, 6, 10_000, () =>
+      const judge = await retry(`judge at ${candidate}`, attempts, 10_000, () =>
         readRaw(tester1.client, candidate, "get_judge"),
       );
       if (typeof judge === "string" && judge.toLowerCase() === tester1.address.toLowerCase()) {
@@ -368,6 +401,14 @@ async function deployDesk(tester1) {
       note(`${candidate}: the judge is ${judge}, not tester1`);
     } catch (error) {
       note(`${candidate}: ${firstLine(error)}`);
+    }
+    try {
+      const schema = await tester1.client.getContractSchema(candidate);
+      note(
+        `${candidate}: schema answers with ${Object.keys(schema?.methods ?? {}).length} methods`,
+      );
+    } catch (error) {
+      note(`${candidate}: no schema (${firstLine(error)})`);
     }
   }
 
