@@ -169,12 +169,18 @@ async function retry(label, attempts, delayMs, probe) {
     } catch (error) {
       last = error;
       if (attempt < attempts) {
-        note(`${label}: ${error.message} (retrying)`);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
     }
   }
   throw last;
+}
+
+/** The first line of an error, so a log stays readable. */
+function firstLine(error) {
+  const text = error instanceof Error ? error.message : String(error);
+  const [line] = text.split("\n");
+  return line.trim();
 }
 
 /**
@@ -258,26 +264,37 @@ async function waitForCondition(label, attempts, probe) {
   throw new Error(`${label}: condition never became true`);
 }
 
-function extractAddress(...sources) {
-  const fields = [
-    "data?.contractAddress",
-    "txDataDecoded?.contractAddress",
-    "contractAddress",
-    "recipient",
-    "to_address",
-  ];
+/**
+ * Every address the deploy transaction could be describing. The SDK's receipt
+ * and its decoded form are both simplified differently, so the desk itself
+ * decides which candidate is real: only a deployed contract answers a view with
+ * the judge recorded in its constructor, and a Ghost cannot answer at all.
+ */
+function addressCandidates(...sources) {
+  const found = [];
+  const push = (value) => {
+    if (typeof value !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(value)) {
+      return;
+    }
+    const lowered = value.toLowerCase();
+    if (!found.includes(lowered)) {
+      found.push(lowered);
+    }
+  };
   for (const source of sources) {
-    for (const field of fields) {
-      const candidate = field
-        .split("?.")
-        .reduce((value, key) => (value === null || value === undefined ? value : value[key]), source);
-      if (typeof candidate === "string" && /^0x[0-9a-fA-F]{40}$/.test(candidate)) {
-        return candidate.toLowerCase();
-      }
+    if (source === null || source === undefined) {
+      continue;
+    }
+    push(source.data?.contractAddress);
+    push(source.txDataDecoded?.contractAddress);
+    push(source.contractAddress);
+    push(source.recipient);
+    push(source.to_address);
+    for (const message of source.messages ?? []) {
+      push(message?.recipient);
     }
   }
-  const seen = Object.keys(sources[0] ?? {}).join(", ");
-  throw new Error(`The deploy transaction has no contract address. Fields: ${seen}`);
+  return found;
 }
 
 async function deployDesk(tester1) {
@@ -295,30 +312,53 @@ async function deployDesk(tester1) {
   try {
     decoded = await tester1.client.getTransaction({ hash });
   } catch (error) {
-    note(`the deploy transaction could not be decoded again: ${error.message}`);
+    note(`the deploy transaction could not be decoded again: ${firstLine(error)}`);
   }
 
-  const address = extractAddress(receipt, decoded);
-  if (!/^0x[0-9a-fA-F]{40}$/.test(address) || /^0x0{40}$/.test(address)) {
-    throw new Error(`The deploy reported an unusable address: ${address}`);
-  }
-
-  note(`verifying that code really exists at ${address}`);
-  const deployedCode = await retry("contract code", 6, 10_000, () =>
-    tester1.client.getContractCode(address),
-  );
-  if (typeof deployedCode !== "string" || !deployedCode.includes("class Clarion")) {
+  const candidates = addressCandidates(receipt, decoded);
+  note(`deploy address candidates: ${candidates.join(", ") || "(none)"}`);
+  if (candidates.length === 0) {
     throw new Error(
-      "No Clarion code at the reported address: the deploy left a ghost, and its writes " +
-        "would be silent no-ops. Refusing to continue.",
+      `The deploy transaction names no address. Fields: ${Object.keys(receipt ?? {}).join(", ")}`,
     );
   }
 
-  const judge = await retry("the judge", 6, 10_000, () =>
-    readRaw(tester1.client, address, "get_judge"),
-  );
-  if (typeof judge !== "string" || judge.toLowerCase() !== tester1.address.toLowerCase()) {
-    throw new Error(`The judge is ${judge}, expected ${tester1.address}`);
+  // The proof that the desk really exists: it answers with the judge that the
+  // constructor was given. A Ghost answers nothing, and its writes are silent
+  // no-ops, so this is the check that must not be skipped.
+  let address = null;
+  for (const candidate of candidates) {
+    try {
+      const judge = await retry(`judge at ${candidate}`, 6, 10_000, () =>
+        readRaw(tester1.client, candidate, "get_judge"),
+      );
+      if (typeof judge === "string" && judge.toLowerCase() === tester1.address.toLowerCase()) {
+        address = candidate;
+        break;
+      }
+      note(`${candidate}: the judge is ${judge}, not tester1`);
+    } catch (error) {
+      note(`${candidate}: ${firstLine(error)}`);
+    }
+  }
+
+  if (address === null) {
+    throw new Error(
+      "No candidate address answered as the desk. A deploy that leaves a Ghost would look " +
+        "exactly like this, so this run stops here.",
+    );
+  }
+  note(`the desk answers at ${address}, with tester1 as its judge`);
+
+  try {
+    const deployedCode = await tester1.client.getContractCode(address);
+    if (typeof deployedCode === "string" && deployedCode.includes("class Clarion")) {
+      note("code check: class Clarion is stored at that address");
+    } else {
+      note("code check: the node returned unexpected code for that address");
+    }
+  } catch (error) {
+    note(`code check unavailable on this node: ${firstLine(error)}`);
   }
 
   return { address, hash };

@@ -56,9 +56,11 @@ The script:
 1. decrypts both keystores and builds two `genlayer-js` clients against Studionet;
 2. deploys `contracts/clarion.py` with **wallet A as the judge**, and waits for the deploy to
    be finalized before it reads anything back;
-3. reads the contract code back with `getContractCode` (retrying while the node catches up)
-   and refuses to continue unless it contains `class Clarion` — a broken deploy leaves a
-   Ghost contract, whose writes are silent no-ops and whose reads are always empty;
+3. collects every address the deploy transaction names, and keeps the one that **answers as
+   the desk**: `get_judge()` must return wallet A, which only a live contract that ran its
+   constructor can do. A broken deploy leaves a Ghost, which answers nothing and whose writes
+   are silent no-ops, so a run that cannot find such an address stops here. It also reports
+   what `getContractCode` says, when the node serves it;
 4. reads `get_judge()` and checks it is wallet A;
 5. asks a question about `https://example.com`, answers it from wallet B, and runs a real
    review (real fetch, real model, real validators);

@@ -134,11 +134,17 @@ and rules are whitespace-collapsed, length-checked and defused before they reach
 
 ## Deployment
 
-One contract source in this repository. Each live run deploys `contracts/clarion.py`, verifies
-that code really exists at the reported address (a broken deploy leaves a Ghost whose writes
-are silent no-ops), and only then records the new address in `src/lib/genlayer.ts`, the README
+One contract source in this repository. Each live run deploys `contracts/clarion.py`, proves
+the deploy by reading the desk back — only a live contract that ran its constructor answers
+`get_judge()` with the deploying wallet, while a Ghost answers nothing and its writes are
+silent no-ops — and only then records the new address in `src/lib/genlayer.ts`, the README
 and `SUBMISSION.md`. The address is never read from the environment, so the built app always
 points at the address the repository says.
+
+Studionet runs the fee-aware consensus family, so every deploy and write carries a freshly
+estimated fee preset (a write without one is rejected before it is broadcast, and unused
+budget is refunded at finalization). A review is funded far above the light writes because it
+runs a real web fetch and a real model call on every validator.
 
 Tests never touch the network: `genlayer-test` in direct mode runs the contract straight in
 Python with mocked pages and mocked model replies.

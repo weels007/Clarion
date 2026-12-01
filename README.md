@@ -153,12 +153,13 @@ live Studionet run proves the payout itself, end to end, against real validators
 ## Deployment
 
 The live path is the `Studionet` GitHub workflow: two real test wallets from repository
-secrets deploy the contract, ask a question about a real public page, answer it with that
-page, run a real review, read the winner's credit back, withdraw it, and then record the new
-address in this README, `SUBMISSION.md`, and `src/lib/genlayer.ts`. Pushes run it only when
-the commit message contains `[studionet]`; a push touching `contracts/**`, `scripts/**`,
-`tests/**`, `package.json`, or the workflow itself can also be dispatched by hand from the
-Actions tab.
+secrets deploy the contract, prove the deploy by reading the desk back (only a live contract
+that ran its constructor answers `get_judge()` with wallet A, while a Ghost answers nothing),
+ask a question about a real public page, answer it with that page, run a real review, read the
+winner's credit back, withdraw it, and then record the new address in this README,
+`SUBMISSION.md`, and `src/lib/genlayer.ts`. Pushes run it only when the commit message
+contains `[studionet]`; a push touching `contracts/**`, `scripts/**`, `tests/**`,
+`package.json`, or the workflow itself can also be dispatched by hand from the Actions tab.
 
 Doing it by hand, with the two keystores on your machine, is described in
 [`DEPLOY.md`](DEPLOY.md).
