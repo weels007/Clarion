@@ -90,7 +90,9 @@ async function rewriteTarget(target, address) {
 }
 
 async function main() {
-  const address = (await resolveAddress()).trim().toLowerCase();
+  // Keep the casing the node reported: the desk is looked up by the address the
+  // node wrote, and a lowercased form of it can miss on this node.
+  const address = (await resolveAddress()).trim();
   if (!ADDRESS.test(address)) {
     throw new Error(`Not a 20-byte hex address: ${address}`);
   }

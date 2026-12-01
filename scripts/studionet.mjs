@@ -268,12 +268,18 @@ async function write(wallet, contractAddress, method, args, value, label) {
   return hash;
 }
 
-async function readRaw(client, contractAddress, functionName, args = []) {
+async function readRaw(
+  client,
+  contractAddress,
+  functionName,
+  args = [],
+  variant = TransactionHashVariant.LATEST_NONFINAL,
+) {
   return client.readContract({
     address: contractAddress,
     functionName,
     args,
-    transactionHashVariant: TransactionHashVariant.LATEST_NONFINAL,
+    transactionHashVariant: variant,
   });
 }
 
@@ -306,21 +312,23 @@ async function waitForCondition(label, attempts, probe) {
 }
 
 /**
- * Every address the deploy transaction could be describing. The SDK's receipt
- * and its decoded form are both simplified differently, so the desk itself
- * decides which candidate is real: only a deployed contract answers a view with
- * the judge recorded in its constructor, and a Ghost cannot answer at all.
+ * Every address the deploy transaction could be describing, exactly as the node
+ * reports it. The casing is kept on purpose: the desk is looked up by the
+ * string the node itself wrote, and a lowercased form of it can miss.
  */
 function addressCandidates(...sources) {
   const found = [];
+  const seen = new Set();
   const push = (value) => {
     if (typeof value !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(value)) {
       return;
     }
-    const lowered = value.toLowerCase();
-    if (!found.includes(lowered)) {
-      found.push(lowered);
+    const key = value.toLowerCase();
+    if (seen.has(key)) {
+      return;
     }
+    seen.add(key);
+    found.push(value);
   };
   for (const source of sources) {
     if (source === null || source === undefined) {
@@ -384,31 +392,48 @@ async function deployDesk(tester1) {
 
   // The proof that the desk really exists: it answers with the judge that the
   // constructor was given. A Ghost answers nothing, and its writes are silent
-  // no-ops, so this is the check that must not be skipped.
+  // no-ops, so this is the check that must not be skipped. Both read variants
+  // are tried, because the node registers a fresh contract in its final state.
+  const variants = [
+    TransactionHashVariant.LATEST_NONFINAL,
+    TransactionHashVariant.LATEST_FINAL,
+  ];
   let address = null;
-  for (const [position, candidate] of candidates.entries()) {
-    // The first candidate gets three minutes: a fresh contract can take a
-    // while to appear in the node's state.
-    const attempts = position === 0 ? 18 : 4;
-    try {
-      const judge = await retry(`judge at ${candidate}`, attempts, 10_000, () =>
-        readRaw(tester1.client, candidate, "get_judge"),
-      );
-      if (typeof judge === "string" && judge.toLowerCase() === tester1.address.toLowerCase()) {
-        address = candidate;
-        break;
+  for (const candidate of candidates) {
+    for (const variant of variants) {
+      try {
+        const judge = await retry(`judge at ${candidate} (${variant})`, 6, 10_000, () =>
+          readRaw(tester1.client, candidate, "get_judge", [], variant),
+        );
+        if (typeof judge === "string" && judge.toLowerCase() === tester1.address.toLowerCase()) {
+          address = candidate;
+          note(`${candidate} answers as the desk on ${variant}`);
+          break;
+        }
+        note(`${candidate} (${variant}): the judge is ${judge}, not tester1`);
+      } catch (error) {
+        note(`${candidate} (${variant}): ${firstLine(error)}`);
       }
-      note(`${candidate}: the judge is ${judge}, not tester1`);
-    } catch (error) {
-      note(`${candidate}: ${firstLine(error)}`);
     }
-    try {
-      const schema = await tester1.client.getContractSchema(candidate);
-      note(
-        `${candidate}: schema answers with ${Object.keys(schema?.methods ?? {}).length} methods`,
-      );
-    } catch (error) {
-      note(`${candidate}: no schema (${firstLine(error)})`);
+    if (address !== null) {
+      break;
+    }
+    // Two more signals, because a node can answer the schema for a contract
+    // whose gen_call lookup disagrees: the plain form and the object form.
+    for (const form of ["plain", "object"]) {
+      try {
+        const params = form === "plain" ? [candidate] : [{ address: candidate }];
+        const schema = await tester1.client.request({
+          method: "gen_getContractSchema",
+          params,
+        });
+        note(
+          `${candidate}: schema (${form} form) answers with ` +
+            `${Object.keys(schema?.methods ?? {}).length} methods`,
+        );
+      } catch (error) {
+        note(`${candidate}: schema (${form} form): ${firstLine(error)}`);
+      }
     }
   }
 
