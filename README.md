@@ -161,11 +161,13 @@ winner's credit back, withdraw it, and then record the new address in this READM
 contains `[studionet]`; a push touching `contracts/**`, `scripts/**`, `tests/**`,
 `package.json`, or the workflow itself can also be dispatched by hand from the Actions tab.
 
-Two further live checks are off by default because they are slow: `[hardening]` (a review of an
-awarded answer and a second withdraw must both be refused) and `[refund]` (a second question
-is closed after its one hour minimum deadline and the reward comes back to the asker). Ask for
-them with those markers in a `[studionet]` commit message, or with the `hardening_checks` and
-`refund_check` inputs on a manual dispatch.
+The default run also proves the refund path, and it does not wait for anything: a second
+question nobody answers is cancelled by its asker, the reward comes back as a credit, and the
+asker withdraws it. The one check that has to wait is the deadline close, because
+`close_question` refuses until a question's deadline has passed and a deadline is at least an
+hour ahead when the question is asked. That one stays behind `[refund]` (or the
+`refund_check` input) and takes about 65 minutes. `[hardening]` (or `hardening_checks`) adds
+the two refusals: a review of an awarded answer, and a second withdraw of a spent credit.
 
 Doing it by hand, with the two keystores on your machine, is described in
 [`DEPLOY.md`](DEPLOY.md).

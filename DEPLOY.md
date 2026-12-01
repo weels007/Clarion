@@ -79,10 +79,13 @@ else.
 
 Optional, behind flags because they are slow or noisy:
 
-```bash
-CLARION_HARDENING=1 node scripts/studionet.mjs   # a judged answer and a spent credit cannot be reused
-CLARION_REFUND_CHECK=1 node scripts/studionet.mjs # the refund path; waits ~65 minutes
-```
+- `CLARION_HARDENING=1` — a review of an awarded answer must be refused, and a second withdraw
+  of a spent credit must be refused.
+- `CLARION_REFUND_CHECK=1` — the deadline close: a second question is closed after its one
+  hour minimum deadline and the reward returns to the asker. This is the only check that has to
+  wait, about 65 minutes. The refund invariant itself is proved in every run, quickly, through
+  `cancel_question`: the asker cancels a question nobody answered, gets the reward back as a
+  credit, and withdraws it.
 
 From the workflow, the same two checks are `[hardening]` and `[refund]` in a `[studionet]`
 commit message, or the `hardening_checks` and `refund_check` inputs on a manual dispatch.

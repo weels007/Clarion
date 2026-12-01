@@ -609,6 +609,75 @@ async function hardeningChecks(tester1, tester2, address, questionId, reward) {
   note(`stats after the award: ${JSON.stringify(stats)}`);
 }
 
+/**
+ * The refund invariant, proven inside the fast run: a question nobody answers
+ * is cancelled by its asker, the reward comes back as a credit, and the asker
+ * withdraws it. Nothing here waits for a deadline.
+ */
+async function cancelAndRefund(tester1, address, reward) {
+  note("refund path: a question nobody answers, cancelled by its asker");
+
+  const beforeCredit = BigInt(
+    String(await readRaw(tester1.client, address, "get_credit_of", [tester1.address])),
+  );
+  const deadline = Math.floor(Date.now() / 1000) + 3_600 + 120;
+
+  await write(
+    tester1,
+    address,
+    "ask_question",
+    [
+      "What does the example.com page say about illustrative examples?",
+      RULE,
+      deadline,
+    ],
+    reward,
+    "ask (refund path)",
+  );
+
+  const questionId = await waitForCondition("the refund question", 10, async () => {
+    const count = Number(await readRaw(tester1.client, address, "get_question_count"));
+    return count >= 2 ? `q-${count}` : null;
+  });
+  note(`second question opened: ${questionId}`);
+
+  await write(tester1, address, "cancel_question", [questionId], null, "cancel");
+
+  const question = await readJson(
+    tester1.client,
+    address,
+    "get_question_json",
+    [questionId],
+    "question json",
+  );
+  if (question.status !== "CANCELLED") {
+    throw new Error(`${questionId} is ${question.status}, expected CANCELLED`);
+  }
+  note(`${questionId}: CANCELLED, ${question.note}`);
+
+  const refunded = await waitForCondition("the refunded credit", 10, async () => {
+    const value = await readRaw(tester1.client, address, "get_credit_of", [tester1.address]);
+    const credit = BigInt(String(value));
+    return credit >= beforeCredit + reward ? credit : null;
+  });
+  note(`refund credit: ${refunded} wei (it was ${beforeCredit})`);
+  if (refunded !== beforeCredit + reward) {
+    throw new Error(`The asker holds ${refunded} wei, expected ${beforeCredit + reward}`);
+  }
+
+  await write(tester1, address, "withdraw", [], null, "withdraw (refund)");
+  const cleared = await waitForCondition("the cleared refund credit", 10, async () => {
+    const value = await readRaw(tester1.client, address, "get_credit_of", [tester1.address]);
+    return BigInt(String(value)) === 0n ? "cleared" : null;
+  });
+  note(`refund withdraw: ${cleared}`);
+}
+
+/**
+ * The deadline path, and the only check that has to wait: `close_question`
+ * refuses until the deadline has passed, and a question's deadline is at least
+ * one hour ahead when it is asked. Off by default for that reason.
+ */
 async function refundCheck(tester1, address, reward, config) {
   note("refund path: a second question with the one hour minimum deadline");
   const deadline = Math.floor(Date.now() / 1000) + 3_600 + 30;
@@ -704,6 +773,9 @@ async function main() {
       config.reward,
     );
   }
+
+  // Fast, and always run: the refund invariant without waiting for a deadline.
+  await cancelAndRefund(tester1, deployed.address, config.reward);
 
   if (config.refundCheck) {
     await refundCheck(tester1, deployed.address, config.reward, config);

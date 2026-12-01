@@ -24,8 +24,10 @@ permissions:
   contents: write
 
 concurrency:
+  # A newer push supersedes a live run: the deadline check waits an hour by
+  # nature, and it must never hold the group behind it.
   group: studionet
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   live:
