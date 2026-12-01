@@ -124,12 +124,13 @@ async function waitFor(client, hash, label) {
 }
 
 async function write(wallet, contractAddress, method, args, value, label) {
-  note(`${wallet.name} → ${method}${value > 0n ? ` (value ${value / GEN} GEN)` : ""}`);
+  const amount = typeof value === "bigint" ? value : 0n;
+  note(`${wallet.name} → ${method}${amount > 0n ? ` (value ${amount / GEN} GEN)` : ""}`);
   const hash = await wallet.client.writeContract({
     address: contractAddress,
     functionName: method,
     args,
-    value,
+    value: amount,
   });
   if (typeof hash !== "string" || !hash.startsWith("0x")) {
     throw new Error(`${method} did not return a transaction hash`);

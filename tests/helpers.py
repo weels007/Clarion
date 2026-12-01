@@ -15,6 +15,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = str(REPO_ROOT / "contracts" / "clarion.py")
 
+# The GenVM release whose py-genlayer runner the contract header pins. The
+# direct runner takes it per deploy, so every test loads the same SDK instead
+# of resolving the newest release on its own.
+SDK_VERSION = "v0.2.16"
+
 GEN = 10 ** 18
 HOUR = 3600
 DAY = 86400
@@ -82,7 +87,11 @@ def warp_past(vm, timestamp: int, extra: int = 60) -> None:
 
 def deploy(direct_deploy, *, judge_seed: str = JUDGE_SEED):
     """Deploy the desk with `judge_seed` as the only address that can judge."""
-    return direct_deploy(CONTRACT_PATH, hex_address(judge_seed))
+    return direct_deploy(
+        CONTRACT_PATH,
+        hex_address(judge_seed),
+        sdk_version=SDK_VERSION,
+    )
 
 
 def ask(
