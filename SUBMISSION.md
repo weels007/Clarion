@@ -63,10 +63,6 @@ proves the payout itself.
 
 ## Live on Studionet
 
-```
-0x1849E24dF8bd804B4Dec6B9C7243c050F3faBe1b
-```
-
 Explorer: https://explorer-studio.genlayer.com/address/0xF1CE50b830D1b9832d6e47d22ff73B5bbaD6D01c
 
 Network: Studionet, chain 61999, currency GEN. The `Studionet` workflow deploys with two real
