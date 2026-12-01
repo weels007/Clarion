@@ -135,8 +135,15 @@ function executionState(receipt) {
   return { status, execution, ok };
 }
 
-/** Print the executor's own words for a transaction that did not succeed. */
-async function traceNote(client, hash) {
+/**
+ * Print the executor's own words for a transaction that did not succeed.
+ *
+ * `gen_dbg_traceTransaction` is the documented way to get them, but it lives in
+ * the `genlayer_debug` group, which the docs say is disabled by default and
+ * which Studionet does not serve. The receipt still carries the leader's error,
+ * so that is read as well.
+ */
+async function failureNote(client, hash) {
   try {
     const trace = await client.debugTraceTransaction({ hash });
     const stderr = typeof trace?.stderr === "string" ? trace.stderr.trim() : "";
@@ -146,10 +153,29 @@ async function traceNote(client, hash) {
       note(`stdout: ${stdout.slice(0, 300)}`);
     }
     if (stderr !== "") {
-      note(`stderr: ${stderr.slice(0, 900)}`);
+      note(`stderr: ${stderr.slice(0, 600)}`);
+    }
+    return;
+  } catch (error) {
+    note(`no debug trace on this node: ${firstLine(error)}`);
+  }
+
+  try {
+    const transaction = await client.getTransaction({ hash });
+    const receipts = transaction?.consensus_data?.leader_receipt ?? [];
+    let printed = 0;
+    for (const receipt of receipts) {
+      const failure = typeof receipt?.error === "string" ? receipt.error.trim() : "";
+      if (failure !== "") {
+        note(`executor error: ${failure.slice(0, 600)}`);
+        printed += 1;
+      }
+    }
+    if (printed === 0) {
+      note("the receipt carries no leader error text");
     }
   } catch (error) {
-    note(`no execution trace available: ${firstLine(error)}`);
+    note(`no receipt detail available: ${firstLine(error)}`);
   }
 }
 
@@ -163,7 +189,7 @@ async function waitFor(client, hash, label) {
   const state = executionState(receipt);
   if (!state.ok) {
     note(`${label}: status=${state.status} execution=${state.execution}`);
-    await traceNote(client, hash);
+    await failureNote(client, hash);
     throw new Error(`${label}: the transaction did not execute successfully (tx ${hash})`);
   }
   console.log(`[clarion] ${label}: decided (${hash})`);
@@ -183,7 +209,7 @@ async function waitForFinal(client, hash, label) {
   const state = executionState(receipt);
   if (!state.ok) {
     note(`${label}: status=${state.status} execution=${state.execution}`);
-    await traceNote(client, hash);
+    await failureNote(client, hash);
     throw new Error(`${label}: the transaction did not execute successfully (tx ${hash})`);
   }
   console.log(`[clarion] ${label}: finalized (${hash})`);
