@@ -15,7 +15,7 @@ import { getProvider } from "./wallet";
  * the environment; `scripts/record-address.mjs` rewrites this line after a live
  * Studionet run.
  */
-export const CONTRACT_ADDRESS = "0xd7b7929488E214b22A832AcF8379922836C2ce2C";
+export const CONTRACT_ADDRESS = "0xF1CE50b830D1b9832d6e47d22ff73B5bbaD6D01c";
 
 export const IS_DEPLOYED = !/^0x0{40}$/i.test(CONTRACT_ADDRESS);
 
