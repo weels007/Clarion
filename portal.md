@@ -3,9 +3,9 @@ Project summary
 
 One-liner
 Describe the project in one line
-A fact desk on GenLayer: lock a reward behind a question and the exact rule a cited page must meet; the contract reads that page itself and pays the first answer that proves it.
+A fact desk on GenLayer: lock a reward behind a question and the exact rule a cited page must meet; the contract reads that page itself, and pays the first answer that proves it.
 
-177/180
+178/180
 
 03
 Project overview
@@ -14,7 +14,7 @@ Description
 What is this project?
 Explain what the project does, who it is for, and what makes it useful.
 
-Clarion is a paid fact desk. An asker locks a reward behind a question and the exact rule that makes an answer valid. Anyone but the asker answers with one short claim and one public URL. A review fetches that page inside one non-deterministic block, strips and truncates it, fences it as untrusted data, and asks a model for strict JSON: verdict, confidence, reason. Validators agree on the verdict only, and deterministic code decides the money — VERIFIED awards one reward in the same transaction, while a duplicate source, a late answer, or a closed question never pays. If nothing is ever proven, the asker takes the reward back after the deadline. It is for analysts, journalists and small teams who need one public fact pinned down, and for anyone willing to be paid for proving it, without trusting the answerer or a platform.
+Clarion is a paid fact desk. An asker locks a reward behind a question and the exact rule that makes an answer valid. Anyone but the asker answers with one short claim and one public URL. A review fetches that page inside one non-deterministic block, strips and truncates it, fences it as untrusted data, and asks a model for strict JSON: verdict, confidence, reason. Validators agree on the verdict only, and deterministic code decides the money: VERIFIED awards one reward in the same transaction, while a duplicate source, a late answer, or a closed question never pays. If nothing is ever proven, the asker takes the reward back after the deadline. It is for analysts, journalists and small teams who need one public fact pinned down, and for anyone willing to be paid for proving it, without trusting the answerer or a platform.
 
 833/1000
 
@@ -48,9 +48,9 @@ Prove the path works
 Expected verification outcome
 Describe what the steward should see after following the instructions, such as a newly generated contract address.
 
-§01 shows live figures from the desk (this run: 4 questions, 1 awarded, 0 expired, 1 GEN paid); the board lists q-4 and q-3 OPEN, q-2 CANCELLED, q-1 AWARDED. A question page shows its rule, reward, deadline, every answer with its verdict and reason, and an answer form. With a wallet, filing an answer adds one SUBMITTED answer; a review returns a verdict and reason (404 → UNVERIFIABLE, unsupported → REJECTED); a VERIFIED verdict shows in My desk as 1 GEN, and Withdraw clears it to 0.
+Section 01 shows live figures from the desk (this run: 4 questions, 1 awarded, 0 expired, 1 GEN paid); the board lists q-4 and q-3 OPEN, q-2 CANCELLED, q-1 AWARDED. A question page shows its rule, reward, deadline, every answer with its verdict and reason, an answer form. With a wallet, filing an answer adds one SUBMITTED answer; a review returns a verdict and reason (404 means UNVERIFIABLE, unsupported means REJECTED); a VERIFIED verdict shows in My desk as 1 GEN, and Withdraw clears it to 0.
 
-486/500 · Visible only to the project owner and stewards
+498/500 · Visible only to the project owner and stewards
 Contract links are optional
 Add exact contract address URLs from a supported GenLayer explorer.
 Contract link 1 (optional)
