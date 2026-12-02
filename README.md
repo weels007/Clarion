@@ -222,3 +222,19 @@ npm install
 npm run dev
 npm run build     # tsc --noEmit && vite build
 ```
+
+
+## Deploying to a host
+
+The desk is a static site: `npm run build` writes `dist/`, and there is no server, no
+environment variable and no API key — the contract address is in the bundle.
+
+- **Vercel** — import the repository. [`vercel.json`](vercel.json) already names the
+  framework (`vite`), the build command (`npm run build`) and the output directory
+  (`dist`), so no setting has to be typed into the dashboard. It also keeps Vercel from
+  guessing a project type from `requirements.txt` at the root.
+- **Any static host** — serve `dist/` as it is. Hash routing means the app is one document,
+  so no rewrite rule is needed for deep links.
+
+A host serves the bundle from its own origin, and the browser then talks to Studionet
+directly, so the page needs nothing from the host but the files.
