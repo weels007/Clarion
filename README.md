@@ -209,10 +209,12 @@ Vite + React + TypeScript, hash routing, six pages, no mock data anywhere:
 
 An unreachable contract is an error and an empty state, never demo content. Reads use
 `LATEST_NONFINAL` and refresh every fifteen seconds, and they are paced: at most two are in
-flight at once, the same call in one pass is shared, a four-second cache means a page switch
-reuses the read it just made, and a `429 Too Many Requests` is retried with a jittered
-backoff instead of being shown as an error. One pass runs at a time, and none runs while the
-tab is hidden.
+flight at once, the same call in one pass is shared, one read per key is shared by every page
+for the whole fifteen-second window (so a page switch costs no read at all), and a
+`429 Too Many Requests` is retried with a jittered backoff instead of being shown as an error.
+One pass runs at a time, none runs while the tab is hidden, and the Refresh buttons read past
+the window. Until a page's first read returns it prints a reading frame, never a zero and never
+an empty state, so the screen cannot claim a fact the desk has not read yet.
 
 The desk runs on `genlayer-js` 2.2.0, the fee-aware SDK line: Studionet is on the fee-aware
 consensus family, where a deploy or a write sent without a fee budget is rejected before it
