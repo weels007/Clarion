@@ -46,6 +46,11 @@ const KNOWN: Array<{ test: RegExp; explain: string }> = [
     explain: "That source already proved another answer.",
   },
   {
+    test: /\b429\b|rate limit|too many requests/i,
+    explain:
+      "Studionet is rate limiting this browser's reads. The desk backs off and retries; if it keeps happening, leave one tab open and give it a moment.",
+  },
+  {
     test: /budget|out of gas|gas limit/i,
     explain: "The wallet cannot cover the fee for this transaction.",
   },

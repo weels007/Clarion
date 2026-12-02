@@ -29,6 +29,42 @@ function questionIds(total: number, limit: number): string[] {
   return ids;
 }
 
+/**
+ * One refresh pass at a time, and only while the tab is visible. Two hooks on
+ * one page (the desk, a question) each read a board, so a pass that overlaps
+ * the previous one would double the burst the node rate-limits.
+ */
+function useRefreshLoop(refresh: () => Promise<void>): void {
+  useEffect(() => {
+    let busy = false;
+    let stopped = false;
+    const tick = async () => {
+      if (stopped || busy || document.visibilityState === "hidden") {
+        return;
+      }
+      busy = true;
+      try {
+        await refresh();
+      } finally {
+        busy = false;
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), REFRESH_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void tick();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [refresh]);
+}
+
 export interface DeskFeed {
   stats: DeskStats;
   /** Newest first, at most the requested limit. */
@@ -91,15 +127,12 @@ export function useDeskFeed(limit = 24): DeskFeed {
 
   useEffect(() => {
     alive.current = true;
-    void refresh();
-    const timer = window.setInterval(() => {
-      void refresh();
-    }, REFRESH_MS);
     return () => {
       alive.current = false;
-      window.clearInterval(timer);
     };
-  }, [refresh]);
+  }, []);
+
+  useRefreshLoop(refresh);
 
   return { stats, questions, judge, loading, error, loadedAt, refresh };
 }
@@ -180,15 +213,12 @@ export function useQuestion(questionId: string | null): QuestionFeed {
   useEffect(() => {
     alive.current = true;
     setLoading(true);
-    void refresh();
-    const timer = window.setInterval(() => {
-      void refresh();
-    }, REFRESH_MS);
     return () => {
       alive.current = false;
-      window.clearInterval(timer);
     };
-  }, [refresh]);
+  }, [questionId]);
+
+  useRefreshLoop(refresh);
 
   return { question, answers, missing, loading, error, refresh };
 }
@@ -286,15 +316,12 @@ export function useWalletDesk(account: string | null): WalletDesk {
   useEffect(() => {
     alive.current = true;
     setLoading(true);
-    void refresh();
-    const timer = window.setInterval(() => {
-      void refresh();
-    }, REFRESH_MS);
     return () => {
       alive.current = false;
-      window.clearInterval(timer);
     };
-  }, [refresh]);
+  }, [account]);
+
+  useRefreshLoop(refresh);
 
   return { refs, filed, credit, answered, loading, error, refresh };
 }

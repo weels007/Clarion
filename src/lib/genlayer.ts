@@ -74,6 +74,115 @@ function asTxHash(hash: string): TransactionHash {
   return hash as unknown as TransactionHash;
 }
 
+/**
+ * Every read goes through one queue. A page asks for a whole board at once, so
+ * an unpaced `Promise.all` of dozens of `gen_call` requests is exactly what the
+ * Studionet RPC answers with `429 Too Many Requests`; here at most three are in
+ * flight, the same call asked twice in one pass is shared, and a rate-limited
+ * read is retried with a jittered backoff instead of surfacing as an error.
+ */
+const MAX_READS_IN_FLIGHT = 2;
+const RATE_LIMIT_RETRIES = 3;
+const RATE_LIMIT_BASE_MS = 750;
+/** A page switch within a few seconds reuses the read it just made. */
+const READ_TTL_MS = 4_000;
+
+type ReadJob = {
+  key: string;
+  run: () => Promise<unknown>;
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+};
+
+let readsInFlight = 0;
+const readQueue: ReadJob[] = [];
+const sharedReads = new Map<string, Promise<unknown>>();
+const cachedReads = new Map<string, { at: number; value: unknown }>();
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function readKey(functionName: string, args: CalldataEncodable[]): string {
+  const parts = args.map((arg) => (typeof arg === "bigint" ? arg.toString() : String(arg)));
+  return functionName + "|" + parts.join("\u0000");
+}
+
+/** viem reports a 429 in `status`, in the message, or in the HTTP body. */
+function isRateLimited(error: unknown): boolean {
+  if (error === null || error === undefined) {
+    return false;
+  }
+  if (typeof error === "string") {
+    return /rate limit|too many requests|\b429\b/i.test(error);
+  }
+  const record = error as Record<string, unknown>;
+  const status = record.status ?? record.code;
+  if (status === 429 || status === "429") {
+    return true;
+  }
+  for (const key of ["name", "message", "shortMessage", "details", "body"]) {
+    const value = record[key];
+    if (typeof value === "string" && /rate limit|too many requests|\b429\b/i.test(value)) {
+      return true;
+    }
+  }
+  if (record.cause !== undefined && record.cause !== error) {
+    return isRateLimited(record.cause);
+  }
+  return false;
+}
+
+async function readWithRetry(run: () => Promise<unknown>): Promise<unknown> {
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await run();
+    } catch (error) {
+      attempt += 1;
+      if (attempt > RATE_LIMIT_RETRIES || !isRateLimited(error)) {
+        throw error;
+      }
+      // Jittered, so a second tab does not retry on the same tick.
+      await delay(RATE_LIMIT_BASE_MS * 2 ** (attempt - 1) + Math.random() * 400);
+    }
+  }
+}
+
+function pumpReads(): void {
+  while (readsInFlight < MAX_READS_IN_FLIGHT && readQueue.length > 0) {
+    const job = readQueue.shift();
+    if (job === undefined) {
+      return;
+    }
+    readsInFlight += 1;
+    void (async () => {
+      try {
+        job.resolve(await readWithRetry(job.run));
+      } catch (error) {
+        job.reject(error);
+      } finally {
+        readsInFlight -= 1;
+        sharedReads.delete(job.key);
+        pumpReads();
+      }
+    })();
+  }
+}
+
+function queuedRead(key: string, run: () => Promise<unknown>): Promise<unknown> {
+  const running = sharedReads.get(key);
+  if (running !== undefined) {
+    return running;
+  }
+  const promise = new Promise<unknown>((resolve, reject) => {
+    readQueue.push({ key, run, resolve, reject });
+    pumpReads();
+  });
+  sharedReads.set(key, promise);
+  return promise;
+}
+
 export async function readDesk(
   functionName: string,
   args: CalldataEncodable[] = [],
@@ -81,12 +190,21 @@ export async function readDesk(
   if (!IS_DEPLOYED) {
     throw new Error("This build has no deployed desk address yet.");
   }
-  return (await readClient.readContract({
-    address: CONTRACT_ADDRESS as `0x${string}`,
-    functionName,
-    args,
-    transactionHashVariant: TransactionHashVariant.LATEST_NONFINAL,
-  })) as unknown;
+  const key = readKey(functionName, args);
+  const cached = cachedReads.get(key);
+  if (cached !== undefined && Date.now() - cached.at < READ_TTL_MS) {
+    return cached.value;
+  }
+  const value = await queuedRead(key, () =>
+    readClient.readContract({
+      address: CONTRACT_ADDRESS as `0x${string}`,
+      functionName,
+      args,
+      transactionHashVariant: TransactionHashVariant.LATEST_NONFINAL,
+    }),
+  );
+  cachedReads.set(key, { at: Date.now(), value });
+  return value;
 }
 
 export async function writeDesk(input: {
@@ -99,6 +217,8 @@ export async function writeDesk(input: {
   const estimate = await client.estimateTransactionFees(
     HEAVY_METHODS.has(input.functionName) ? REVIEW_ALLOCATION : LIGHT_ALLOCATION,
   );
+  // A write changes the desk, so nothing read before it may be served again.
+  cachedReads.clear();
   const hash = await client.writeContract({
     address: CONTRACT_ADDRESS as `0x${string}`,
     functionName: input.functionName,
