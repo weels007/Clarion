@@ -84,8 +84,13 @@ function asTxHash(hash: string): TransactionHash {
 const MAX_READS_IN_FLIGHT = 2;
 const RATE_LIMIT_RETRIES = 3;
 const RATE_LIMIT_BASE_MS = 750;
-/** A page switch within a few seconds reuses the read it just made. */
-const READ_TTL_MS = 4_000;
+/**
+ * One read per key per refresh window, shared by every page and every hook, so
+ * a page switch reuses the read the desk just made instead of reading the whole
+ * board again. Nothing older than the window is ever served, because that is the
+ * freshness the desk promises anyway.
+ */
+const READ_TTL_MS = REFRESH_MS;
 
 type ReadJob = {
   key: string;
@@ -186,14 +191,17 @@ function queuedRead(key: string, run: () => Promise<unknown>): Promise<unknown> 
 export async function readDesk(
   functionName: string,
   args: CalldataEncodable[] = [],
+  fresh = false,
 ): Promise<unknown> {
   if (!IS_DEPLOYED) {
     throw new Error("This build has no deployed desk address yet.");
   }
   const key = readKey(functionName, args);
-  const cached = cachedReads.get(key);
-  if (cached !== undefined && Date.now() - cached.at < READ_TTL_MS) {
-    return cached.value;
+  if (!fresh) {
+    const cached = cachedReads.get(key);
+    if (cached !== undefined && Date.now() - cached.at < READ_TTL_MS) {
+      return cached.value;
+    }
   }
   const value = await queuedRead(key, () =>
     readClient.readContract({

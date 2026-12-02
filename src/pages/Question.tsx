@@ -223,7 +223,7 @@ export function QuestionPage({ questionId }: { questionId: string }) {
             type="button"
             className="button button--quiet"
             onClick={() => {
-              void feed.refresh();
+              void feed.refresh(true);
             }}
           >
             Refresh

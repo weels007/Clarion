@@ -11,6 +11,8 @@ type Filter = (typeof FILTERS)[number];
 export function BoardPage() {
   const feed = useDeskFeed(24);
   const [filter, setFilter] = useState<Filter>("ALL");
+  // A first paint has no count to print: "newest 0 on the desk" would be a claim.
+  const pending = feed.loading && feed.loadedAt === 0;
 
   const shown = useMemo(() => {
     if (filter === "ALL") {
@@ -24,7 +26,7 @@ export function BoardPage() {
       <SectionHead
         number="§ 01"
         title="The question board"
-        note={`Newest ${feed.questions.length || 0} on the desk`}
+        note={pending ? "Reading the board" : `Newest ${feed.questions.length} on the desk`}
       />
 
       {feed.error === null ? null : (
@@ -47,9 +49,9 @@ export function BoardPage() {
         ))}
       </div>
 
-      {feed.loading ? <p className="loading">Reading the board…</p> : null}
+      {pending ? <p className="loading">Reading the board…</p> : null}
 
-      {!feed.loading && shown.length === 0 && feed.error === null ? (
+      {!pending && shown.length === 0 && feed.error === null ? (
         <div className="empty">
           <strong>Nothing to show</strong>
           {filter === "ALL"
@@ -74,7 +76,7 @@ export function BoardPage() {
           type="button"
           className="button button--quiet"
           onClick={() => {
-            void feed.refresh();
+            void feed.refresh(true);
           }}
         >
           Refresh now

@@ -12,6 +12,10 @@ export function DeskPage() {
   const activity = useActivity();
   const feed = useDeskFeed(40);
   const desk = useWalletDesk(session.account);
+  // Before the first successful read, a zero or an empty state would be a claim:
+  // the page says it is reading instead.
+  const feedPending = feed.loading && feed.loadedAt === 0;
+  const deskPending = desk.loading && desk.loadedAt === 0;
 
   const mine = feed.questions.filter(
     (record) => session.account !== null && isSameAddress(record.asker, session.account),
@@ -41,12 +45,18 @@ export function DeskPage() {
           </Notice>
         )}
 
-        <div className="figures" style={{ marginTop: "1rem" }}>
-          <Figure label="To claim" value={formatGen(desk.credit)} unit="GEN" />
-          <Figure label="Answers filed" value={String(desk.answered)} />
-          <Figure label="Questions asked" value={String(mine.length)} />
-          <Figure label="Rewards paid, desk" value={formatGen(feed.stats.total_paid)} unit="GEN" />
-        </div>
+        {feedPending || deskPending ? (
+          <p className="loading" style={{ marginTop: "1rem" }}>
+            Reading the desk…
+          </p>
+        ) : (
+          <div className="figures" style={{ marginTop: "1rem" }}>
+            <Figure label="To claim" value={formatGen(desk.credit)} unit="GEN" />
+            <Figure label="Answers filed" value={String(desk.answered)} />
+            <Figure label="Questions asked" value={String(mine.length)} />
+            <Figure label="Rewards paid, desk" value={formatGen(feed.stats.total_paid)} unit="GEN" />
+          </div>
+        )}
 
         <div className="actions" style={{ paddingTop: "1.2rem" }}>
           <ConfirmButton
@@ -72,8 +82,8 @@ export function DeskPage() {
             type="button"
             className="button button--quiet"
             onClick={() => {
-              void desk.refresh();
-              void feed.refresh();
+              void desk.refresh(true);
+              void feed.refresh(true);
             }}
           >
             Refresh now
@@ -90,9 +100,15 @@ export function DeskPage() {
         <SectionHead
           number="§ 02"
           title="Questions I asked"
-          note={`${mine.length} of the newest ${feed.questions.length}`}
+          note={
+            feedPending
+              ? "Reading the desk"
+              : `${mine.length} of the newest ${feed.questions.length}`
+          }
         />
-        {mine.length === 0 ? (
+        {feedPending ? (
+          <p className="loading">Reading the desk…</p>
+        ) : mine.length === 0 ? (
           <div className="empty">
             <strong>Nothing asked from this wallet</strong>
             Ask a question and the reward will be locked behind it.
@@ -110,9 +126,11 @@ export function DeskPage() {
         <SectionHead
           number="§ 03"
           title="Answers I filed"
-          note={`${desk.answered} filed in total`}
+          note={deskPending ? "Reading the desk" : `${desk.answered} filed in total`}
         />
-        {desk.filed.length === 0 ? (
+        {deskPending ? (
+          <p className="loading">Reading the desk…</p>
+        ) : desk.filed.length === 0 ? (
           <div className="empty">
             <strong>No answers yet</strong>
             Find a question you can prove with one public page, and answer it.
@@ -161,8 +179,14 @@ export function DeskPage() {
               the wallet withdraws it when it chooses.
             </p>
             <p className="prose">
-              This wallet can claim{" "}
-              <strong className="mono">{formatGen(desk.credit)} GEN</strong> right now.
+              {deskPending ? (
+                <>Reading what this wallet can claim…</>
+              ) : (
+                <>
+                  This wallet can claim{" "}
+                  <strong className="mono">{formatGen(desk.credit)} GEN</strong> right now.
+                </>
+              )}
             </p>
           </div>
           <aside className="sheet sheet--flat">

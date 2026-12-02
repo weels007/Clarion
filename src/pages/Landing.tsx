@@ -31,6 +31,9 @@ export function LandingPage() {
   const feed = useDeskFeed(24);
   const newestAwarded = feed.questions.find((record) => record.status === "AWARDED");
   const open = feed.questions.filter((record) => record.status === "OPEN");
+  // Before the first successful read, the desk has no figure to print: zeros and
+  // "nothing has been paid yet" would be a claim, not a reading.
+  const pending = feed.loading && feed.loadedAt === 0;
 
   return (
     <>
@@ -43,26 +46,30 @@ export function LandingPage() {
           </Notice>
         )}
 
-        <div className="figures">
-          <Figure label="Questions" value={String(feed.stats.questions)} />
-          <Figure label="Awarded" value={String(feed.stats.awarded)} />
-          <Figure label="Expired" value={String(feed.stats.expired)} />
-          <Figure label="Rewards paid" value={formatGen(feed.stats.total_paid)} unit="GEN" />
-        </div>
-
-        {feed.loading ? <p className="loading">Reading the desk…</p> : null}
-
-        {newestAwarded === undefined ? (
-          <div className="pull">
-            No question has been paid yet. <em>The first verifiable answer is still out
-            there.</em>
-          </div>
+        {pending ? (
+          <p className="loading">Reading the desk…</p>
         ) : (
-          <div className="pull">
-            “{newestAwarded.question}” — one answer of{" "}
-            <em>{formatGen(newestAwarded.reward)} GEN</em>, paid because the cited page said
-            so, not because anyone vouched for it.
-          </div>
+          <>
+            <div className="figures">
+              <Figure label="Questions" value={String(feed.stats.questions)} />
+              <Figure label="Awarded" value={String(feed.stats.awarded)} />
+              <Figure label="Expired" value={String(feed.stats.expired)} />
+              <Figure label="Rewards paid" value={formatGen(feed.stats.total_paid)} unit="GEN" />
+            </div>
+
+            {newestAwarded === undefined ? (
+              <div className="pull">
+                No question has been paid yet. <em>The first verifiable answer is still out
+                there.</em>
+              </div>
+            ) : (
+              <div className="pull">
+                “{newestAwarded.question}” — one answer of{" "}
+                <em>{formatGen(newestAwarded.reward)} GEN</em>, paid because the cited page said
+                so, not because anyone vouched for it.
+              </div>
+            )}
+          </>
         )}
 
         <div className="actions" style={{ paddingTop: "1.2rem" }}>
@@ -92,9 +99,11 @@ export function LandingPage() {
         <SectionHead
           number="§ 03"
           title="Open questions"
-          note={`${open.length} on the desk`}
+          note={pending ? "Reading the desk" : `${open.length} on the desk`}
         />
-        {open.length === 0 ? (
+        {pending ? (
+          <p className="loading">Reading the desk…</p>
+        ) : open.length === 0 ? (
           <div className="empty">
             <strong>Nothing open</strong>
             Every question on the desk is settled. Ask one of your own.

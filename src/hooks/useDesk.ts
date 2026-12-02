@@ -73,7 +73,7 @@ export interface DeskFeed {
   loading: boolean;
   error: string | null;
   loadedAt: number;
-  refresh: () => Promise<void>;
+  refresh: (fresh?: boolean) => Promise<void>;
 }
 
 export function useDeskFeed(limit = 24): DeskFeed {
@@ -85,7 +85,7 @@ export function useDeskFeed(limit = 24): DeskFeed {
   const [loadedAt, setLoadedAt] = useState(0);
   const alive = useRef(true);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (fresh = false) => {
     if (!IS_DEPLOYED) {
       if (alive.current) {
         setError(NO_ADDRESS);
@@ -94,14 +94,17 @@ export function useDeskFeed(limit = 24): DeskFeed {
       return;
     }
     try {
-      const [statsRaw, countRaw, judgeRaw] = await Promise.all([
-        readDesk("get_stats"),
-        readDesk("get_question_count"),
-        readDesk("get_judge"),
+      // `get_stats` already carries the question count, so counting again would
+      // be one more request for nothing on every pass of every page.
+      const [statsRaw, judgeRaw] = await Promise.all([
+        readDesk("get_stats", [], fresh),
+        readDesk("get_judge", [], fresh),
       ]);
-      const total = asNumber(countRaw);
-      const ids = questionIds(total, limit);
-      const raw = await Promise.all(ids.map((id) => readDesk("get_question_json", [id])));
+      const stats = parseStats(statsRaw);
+      const ids = questionIds(stats.questions, limit);
+      const raw = await Promise.all(
+        ids.map((id) => readDesk("get_question_json", [id], fresh)),
+      );
       const records = raw
         .map((item) => parseQuestion(item))
         .filter((item): item is QuestionRecord => item !== null);
@@ -109,7 +112,7 @@ export function useDeskFeed(limit = 24): DeskFeed {
       if (!alive.current) {
         return;
       }
-      setStats(parseStats(statsRaw));
+      setStats(stats);
       setQuestions(records);
       setJudge(typeof judgeRaw === "string" ? judgeRaw : "");
       setError(null);
@@ -143,7 +146,7 @@ export interface QuestionFeed {
   missing: boolean;
   loading: boolean;
   error: string | null;
-  refresh: () => Promise<void>;
+  refresh: (fresh?: boolean) => Promise<void>;
 }
 
 export function useQuestion(questionId: string | null): QuestionFeed {
@@ -154,7 +157,7 @@ export function useQuestion(questionId: string | null): QuestionFeed {
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (fresh = false) => {
     if (questionId === null || questionId === "") {
       if (alive.current) {
         setMissing(true);
@@ -170,7 +173,7 @@ export function useQuestion(questionId: string | null): QuestionFeed {
       return;
     }
     try {
-      const raw = await readDesk("get_question_json", [questionId]);
+      const raw = await readDesk("get_question_json", [questionId], fresh);
       const record = parseQuestion(raw);
       if (record === null) {
         if (alive.current) {
@@ -187,7 +190,7 @@ export function useQuestion(questionId: string | null): QuestionFeed {
         indexes.push(index);
       }
       const answerRaw = await Promise.all(
-        indexes.map((index) => readDesk("get_answer_json", [questionId, index])),
+        indexes.map((index) => readDesk("get_answer_json", [questionId, index], fresh)),
       );
       const answerRecords = answerRaw
         .map((item) => parseAnswer(item))
@@ -236,7 +239,9 @@ export interface WalletDesk {
   answered: number;
   loading: boolean;
   error: string | null;
-  refresh: () => Promise<void>;
+  /** The last read that succeeded, so a first paint cannot show a false zero. */
+  loadedAt: number;
+  refresh: (fresh?: boolean) => Promise<void>;
 }
 
 const MAX_FILED = 30;
@@ -248,9 +253,10 @@ export function useWalletDesk(account: string | null): WalletDesk {
   const [answered, setAnswered] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadedAt, setLoadedAt] = useState(0);
   const alive = useRef(true);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (fresh = false) => {
     if (account === null) {
       if (alive.current) {
         setRefs([]);
@@ -271,9 +277,9 @@ export function useWalletDesk(account: string | null): WalletDesk {
     }
     try {
       const [lookupRaw, creditRaw, answeredRaw] = await Promise.all([
-        readDesk("get_answer_lookup", [account]),
-        readDesk("get_credit_of", [account]),
-        readDesk("get_answered_count", [account]),
+        readDesk("get_answer_lookup", [account], fresh),
+        readDesk("get_credit_of", [account], fresh),
+        readDesk("get_answered_count", [account], fresh),
       ]);
       const found = parseLookup(lookupRaw);
       const newest = found.slice(-MAX_FILED).reverse();
@@ -281,8 +287,8 @@ export function useWalletDesk(account: string | null): WalletDesk {
         newest.map(async (ref) => {
           try {
             const [answerRaw, questionRaw] = await Promise.all([
-              readDesk("get_answer_json", [ref.question_id, ref.index]),
-              readDesk("get_question_json", [ref.question_id]),
+              readDesk("get_answer_json", [ref.question_id, ref.index], fresh),
+              readDesk("get_question_json", [ref.question_id], fresh),
             ]);
             return {
               ref,
@@ -302,6 +308,7 @@ export function useWalletDesk(account: string | null): WalletDesk {
       setCredit(parseCredit(creditRaw));
       setAnswered(asNumber(answeredRaw));
       setError(null);
+      setLoadedAt(Date.now());
     } catch (caught) {
       if (alive.current) {
         setError(explainError(caught));
@@ -316,6 +323,7 @@ export function useWalletDesk(account: string | null): WalletDesk {
   useEffect(() => {
     alive.current = true;
     setLoading(true);
+    setLoadedAt(0);
     return () => {
       alive.current = false;
     };
@@ -323,5 +331,5 @@ export function useWalletDesk(account: string | null): WalletDesk {
 
   useRefreshLoop(refresh);
 
-  return { refs, filed, credit, answered, loading, error, refresh };
+  return { refs, filed, credit, answered, loading, error, loadedAt, refresh };
 }
