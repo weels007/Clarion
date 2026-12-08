@@ -688,13 +688,32 @@ class Clarion(gl.Contract):
         if question.status != QUESTION_OPEN:
             raise gl.vm.UserError("question is not open")
         now = _now()
-        if now <= _coerce_int(question.deadline, 0):
+        deadline = _coerce_int(question.deadline, 0)
+        if now <= deadline:
             raise gl.vm.UserError("the deadline has not passed yet")
 
-        for other_index in range(_coerce_int(question.answer_count, 0)):
+        # A timely answer keeps its whole review grace. Answering is only possible
+        # before the deadline, so every answer on this question was timely; while
+        # the review window is open one of them can still be judged, and an
+        # UNVERIFIABLE one can still be settled by the judge. Expiring here would
+        # refund the asker and take that chance away, so the refund waits until
+        # the window has closed. The wait is bounded by CLOSE_GRACE, so the reward
+        # is never stranded.
+        answer_count = _coerce_int(question.answer_count, 0)
+        review_open = now <= deadline + CLOSE_GRACE
+        for other_index in range(answer_count):
             other_key = _answer_key(question_id, other_index)
-            if other_key in self.answers and self.answers[other_key].status == ANSWER_VERIFIED:
+            if other_key not in self.answers:
+                continue
+            status = self.answers[other_key].status
+            if status == ANSWER_VERIFIED:
                 raise gl.vm.UserError("question already has a verified answer")
+            if not review_open:
+                continue
+            if status == ANSWER_SUBMITTED:
+                raise gl.vm.UserError("an answer is still inside its review window")
+            if status == ANSWER_UNVERIFIABLE:
+                raise gl.vm.UserError("an answer is still waiting for the judge")
 
         asker_text = _hex(question.asker)
         reward = question.reward
@@ -703,6 +722,17 @@ class Clarion(gl.Contract):
         self.questions[question_id].closed_ts = u256(now)
         self.questions[question_id].note = "expired without a valid answer"
         self.expired_count = u256(_coerce_int(self.expired_count, 0) + 1)
+
+        # The window is over: an answer that was never judged can never be judged
+        # now, so it is recorded as rejected instead of looking reviewable.
+        for other_index in range(answer_count):
+            other_key = _answer_key(question_id, other_index)
+            if other_key not in self.answers:
+                continue
+            if self.answers[other_key].status == ANSWER_SUBMITTED:
+                self.answers[other_key].status = ANSWER_REJECTED
+                self.answers[other_key].reason = "the review window has closed"
+
         self._credit(asker_text, reward)
 
     @gl.public.write

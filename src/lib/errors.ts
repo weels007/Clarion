@@ -42,6 +42,16 @@ const KNOWN: Array<{ test: RegExp; explain: string }> = [
     explain: "The review window for that question has closed.",
   },
   {
+    test: /an answer is still inside its review window/i,
+    explain:
+      "An answer filed before the deadline still has its review window. The reward stays locked until that window closes.",
+  },
+  {
+    test: /an answer is still waiting for the judge/i,
+    explain:
+      "An answer is waiting for the judge of this desk. The reward stays locked until the judge settles it or the review window closes.",
+  },
+  {
     test: /duplicate source/i,
     explain: "That source already proved another answer.",
   },

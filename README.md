@@ -56,7 +56,8 @@ review_answer           fetch the page, apply the rule, agree on a verdict
      ├── REJECTED   → recorded, no payment, the question stays open
      └── UNVERIFIABLE → recorded; the judge may settle it (JUDGED or REJECTED)
      │
-close_question          after the deadline, with no verified answer: EXPIRED, refunded
+close_question          after the deadline and its 7-day review grace, with nothing left
+                        to judge: EXPIRED, refunded
 cancel_question         before the deadline, with no answer at all: CANCELLED, refunded
 withdraw                the wallet pulls its own credit out of the desk
 ```
@@ -70,13 +71,14 @@ Answer states: `SUBMITTED` → `VERIFIED` | `REJECTED` | `UNVERIFIABLE`, and
 | Path | What lives there |
 |:--|:--|
 | `contracts/clarion.py` | The whole contract: storage, the state machine, the review block |
-| `tests/` | 95 pytest tests in direct mode (80–95 range, all green in CI) |
+| `tests/` | 102 pytest tests in direct mode, all green in CI |
 | `src/` | The Vite + React + TypeScript desk |
 | `scripts/record-address.mjs` | Rewrites the deployed address in the three places that carry it |
 | `scripts/studionet.mjs` | Deploys and drives the real lifecycle with two real wallets |
 | `docs/ARCHITECTURE.md` | Design, invariants, consensus strategy, security, roadmap |
 | `DEPLOY.md` | Deploy by hand, with the two test wallets |
 | `SUBMISSION.md` | Form-ready text for a submission |
+| `STEWARD-FIX.md` | The steward's review-grace request, the fix, and the evidence |
 
 ## Test layers
 
@@ -92,7 +94,7 @@ deterministic and runs in milliseconds.
 | `test_review.py` | `VERIFIED` / `REJECTED` / `UNVERIFIABLE`, unreachable pages, hostile pages, truncation, review windows |
 | `test_duplicates.py` | A verified source cannot pay twice, and no model call is spent on it |
 | `test_payouts.py` | One credit per award, no payout for a rejected answer, withdraw clears first |
-| `test_closing.py` | Expiry refunds, closing rules, cancellation rules |
+| `test_closing.py` | Expiry refunds, the review grace a timely answer keeps, closing rules, cancellation rules |
 | `test_judge.py` | Judge accept/reject, non-judge refused, no overturning a verified answer |
 | `test_adversarial.py` | Fenced or broken JSON, verdict aliases, a page carrying its own verdict, wrong ids |
 | `test_integration.py` | A question from creation to a withdrawn payout, two in sequence, accounting |
@@ -119,7 +121,13 @@ live Studionet run proves the payout itself, end to end, against real validators
 - **At most one award per question.** Any `VERIFIED` verdict sets `AWARDED` in the same
   transaction, and every write entry point refuses anything but `OPEN`.
 - **A reward is paid once or refunded once, never both, never stranded.** Paying, refunding
-  and cancelling are mutually exclusive by state, and each requires `OPEN`.
+  and cancelling are mutually exclusive by state, and each requires `OPEN`. A refund waits for
+  the seven-day review grace, so it is bounded rather than blocked.
+- **A timely answer keeps its whole review chance.** Answering is only possible before the
+  deadline, so every answer was filed in time; `close_question` refuses while a `SUBMITTED`
+  answer is still inside its review window, and while an `UNVERIFIABLE` answer can still be
+  settled by the judge. Only after the window has closed does the reward go back, and an
+  answer that was never judged is then recorded as `REJECTED`.
 - **The asker cannot answer or race the desk.** Their own question refuses their address, and
   cancellation is only possible while no answer exists.
 - **The model never moves money directly.** It returns a verdict; the deterministic code
@@ -163,10 +171,12 @@ contains `[studionet]`; a push touching `contracts/**`, `scripts/**`, `tests/**`
 
 The default run also proves the refund path, and it does not wait for anything: a second
 question nobody answers is cancelled by its asker, the reward comes back as a credit, and the
-asker withdraws it. The one check that has to wait is the deadline close, because
+asker withdraws it. The one check that has to wait is the deadline path, because
 `close_question` refuses until a question's deadline has passed and a deadline is at least an
 hour ahead when the question is asked. That one stays behind `[refund]` (or the
-`refund_check` input) and takes about 65 minutes.
+`refund_check` input) and takes about 65 minutes; it opens two questions at once, proves that a
+close over a timely answer is refused inside the review grace, reviews that answer after the
+deadline, and then closes the unanswered one and checks the refund.
 
 Three further live passes exist, each read from the subject line of the commit only:
 
@@ -180,7 +190,8 @@ Three further live passes exist, each read from the subject line of the commit o
   desk's own accounting then proves only the one happy-path award paid.
 - `[hardening]` (`hardening_checks`) adds the two refusals: a review of an awarded answer,
   and a second withdraw of a spent credit.
-- `[refund]` (`refund_check`) is the deadline close described above.
+- `[refund]` (`refund_check`) is the deadline path described above: the review grace proved
+  live, and the refund after it.
 
 A refused call is still a decided transaction, and its refusal text is on-chain: the full
 receipt carries each leader receipt's `result`, which is base64 of one result-code byte

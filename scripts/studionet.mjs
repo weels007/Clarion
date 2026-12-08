@@ -10,8 +10,10 @@
  *   3. wallet B answers it with that page;
  *   4. a review runs the real web fetch and the real model path;
  *   5. the winner's credit is read back, and `withdraw` clears it;
- *   6. with `refund_check`, a second question closes after its one hour minimum
- *      deadline and the reward returns to the asker.
+ *   6. with `refund_check`, two questions opened at the one hour minimum
+ *      deadline: a close over a timely answer is refused inside the seven-day
+ *      review grace, that answer is still reviewed and paid after the deadline,
+ *      and the unanswered question expires and refunds its asker.
  *
  * Wallets come from CLARION_TESTER1_KEYSTORE / CLARION_TESTER1_PASSWORD and the
  * TESTER2 pair, or from wallet/<name>-keystore.json + wallet/<name>.password
@@ -983,46 +985,106 @@ async function adversarialChecks(tester1, tester2, address, reward) {
  * The deadline path, and the only check that has to wait: `close_question`
  * refuses until the deadline has passed, and a question's deadline is at least
  * one hour ahead when it is asked. Off by default for that reason.
+ *
+ * Two questions are opened at the same time, so one wait covers both halves:
+ *
+ *   - one nobody answers, which must expire and refund its asker;
+ *   - one answered before its deadline, where a close during the seven-day
+ *     review grace must be refused and the answer must still be judgeable and
+ *     paid after the deadline.
  */
-async function refundCheck(tester1, address, reward, config) {
-  note("refund path: a second question with the one hour minimum deadline");
-  const deadline = Math.floor(Date.now() / 1000) + 3_600 + 30;
+async function refundCheck(tester1, tester2, address, reward, config) {
+  note("deadline path: two questions with the one hour minimum deadline");
 
-  await write(
+  const refunded = await openQuestion(
     tester1,
     address,
-    "ask_question",
-    [
-      "What does the example.com page say about illustrative examples?",
-      RULE,
-      deadline,
-    ],
     reward,
+    "What does the example.com page say about illustrative examples?",
+    RULE,
+    3_600 + 30,
     "ask (refund path)",
   );
 
-  const questionId = await waitForCondition("the second question", 10, async () => {
-    const count = Number(await readRaw(tester1.client, address, "get_question_count"));
-    return count > 0 ? `q-${count}` : null;
-  });
-  note(`second question opened: ${questionId}`);
+  const answered = await openQuestion(
+    tester1,
+    address,
+    reward,
+    QUESTION,
+    RULE,
+    3_600 + 30,
+    "ask (review grace path)",
+  );
 
+  await write(
+    tester2,
+    address,
+    "answer_question",
+    [answered.questionId, CLAIM, SOURCE_URL],
+    null,
+    "answer (review grace path)",
+  );
+  note(`${answered.questionId} was answered before its deadline`);
+
+  const deadline = Math.max(refunded.deadline, answered.deadline);
   const waitMs = Math.max(0, (deadline - Math.floor(Date.now() / 1000)) * 1000) + 90_000;
   const minutes = Math.ceil(waitMs / 60_000);
-  note(`waiting ${minutes} minutes for the deadline plus the review grace to pass`);
+  note(`waiting ${minutes} minutes for both deadlines to pass`);
   await new Promise((resolve) => setTimeout(resolve, waitMs));
 
-  await write(tester1, address, "close_question", [questionId], null, "close");
+  // The review grace: the answer is past the deadline, but it still has its
+  // whole window to be judged, so the reward may not go back yet.
+  await refusedWrite(
+    tester1,
+    address,
+    "close_question",
+    [answered.questionId],
+    null,
+    "closing over a timely answer inside its review grace",
+  );
+
+  const held = await readJson(
+    tester1.client,
+    address,
+    "get_question_json",
+    [answered.questionId],
+    "question json",
+  );
+  if (held.status !== "OPEN") {
+    throw new Error(`${answered.questionId} is ${held.status} after a refused close`);
+  }
+  const heldAnswer = await readAnswer(tester1, address, answered.questionId, 0);
+  if (heldAnswer.status !== "SUBMITTED") {
+    throw new Error(`The grace answer is ${heldAnswer.status}, expected SUBMITTED`);
+  }
+  note(`the grace held: ${answered.questionId} is still OPEN, the answer still SUBMITTED`);
+
+  // ... and the answer is still judgeable after the deadline, and it pays.
+  const verdict = await reviewAnswer(tester1, address, answered.questionId);
+  if (verdict.status !== "VERIFIED") {
+    throw new Error(
+      `A timely answer reviewed after the deadline returned ${verdict.status} ` +
+        `(${verdict.reason}); the review grace is not being honoured`,
+    );
+  }
+  const paid = await waitForCondition("the grace winner's credit", 10, async () => {
+    const value = await readRaw(tester2.client, address, "get_credit_of", [tester2.address]);
+    const amount = BigInt(String(value));
+    return amount >= reward ? amount : null;
+  });
+  note(`the grace paid: ${verdict.status}, ${paid} wei credited to the answerer`);
+
+  await write(tester1, address, "close_question", [refunded.questionId], null, "close");
 
   const question = await readJson(
     tester1.client,
     address,
     "get_question_json",
-    [questionId],
+    [refunded.questionId],
     "question json",
   );
   if (question.status !== "EXPIRED") {
-    throw new Error(`${questionId} is ${question.status}, expected EXPIRED`);
+    throw new Error(`${refunded.questionId} is ${question.status}, expected EXPIRED`);
   }
 
   const credit = await waitForCondition("the asker's refund", 10, async () => {
@@ -1083,12 +1145,14 @@ async function main() {
   // Fast, and always run: the refund invariant without waiting for a deadline.
   await cancelAndRefund(tester1, deployed.address, config.reward);
 
-  if (config.refundCheck) {
-    await refundCheck(tester1, deployed.address, config.reward, config);
-  }
-
+  // The guards assert that exactly one award ever paid, so they run before the
+  // deadline path, which awards a second question on purpose.
   if (config.guards) {
     await adversarialChecks(tester1, tester2, deployed.address, config.reward);
+  }
+
+  if (config.refundCheck) {
+    await refundCheck(tester1, tester2, deployed.address, config.reward, config);
   }
 
   const stats = await readJson(tester1.client, deployed.address, "get_stats", [], "stats");

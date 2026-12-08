@@ -95,7 +95,9 @@ def test_the_judge_cannot_act_after_expiry(direct_vm, direct_deploy):
     h.mock_review(direct_vm, verdict="UNVERIFIABLE")
     h.review(direct_vm, contract, question_id, index)
 
-    h.warp_past(direct_vm, deadline)
+    # While the review window is open the judge may still settle the answer, so
+    # the question cannot be expired until that window has closed.
+    h.warp_to(direct_vm, deadline + h.CLOSE_GRACE + 60)
     h.close(direct_vm, contract, question_id)
 
     h.refused(

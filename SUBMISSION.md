@@ -35,27 +35,31 @@ that closes every other path in the same transaction.
   `{verdict, confidence, reason}`. Validators agree on the **verdict** alone.
   `VERIFIED` awards; `REJECTED`/`UNVERIFIABLE` only record.
 - `judge_answer` — the deployer only, only on an `UNVERIFIABLE` answer on an open question.
-- `close_question` — permissionless after the deadline with no verified answer: `EXPIRED`,
-  refunded to the asker.
+- `close_question` — permissionless from the deadline plus the seven-day review grace, with
+  nothing left to judge: `EXPIRED`, refunded to the asker. A `SUBMITTED` answer inside its
+  review window, or an `UNVERIFIABLE` one the judge may still settle, holds the refund.
 - `cancel_question` — the asker only, before the deadline, with no answers at all.
 - `withdraw` — pull payments; the credit is zeroed before the transfer is emitted.
 
 ## Security properties
 
 At most one award per question; a reward paid once or refunded once, never both and never
-stranded; the asker cannot answer or race their own question; a rejected, duplicate or late
-answer never pays; a verified answer can never be overturned by the judge; the page is data and
-never instructions; value leaves only through `withdraw`; every `TreeMap` read is
-membership-checked; there is no `__receive__`.
+stranded; a refund waits for the seven-day review grace, so a timely answer keeps its whole
+chance to be judged and the wait is still bounded; the asker cannot answer or race their own
+question; a rejected, duplicate or late answer never pays; a verified answer can never be
+overturned by the judge; the page is data and never instructions; value leaves only through
+`withdraw`; every `TreeMap` read is membership-checked; there is no `__receive__`.
 
 ## Tests
 
-95 pytest tests in direct mode with `genlayer-test==0.29.2` and `GENVM_VERSION=v0.2.16`, all
+102 pytest tests in direct mode with `genlayer-test==0.29.2` and `GENVM_VERSION=v0.2.16`, all
 green: smoke, question limits, answer rules, review verdicts, duplicates without a model call,
-payouts, closing and cancelling, the judge, adversarial input (fenced or broken JSON, verdict
-aliases, a page carrying its own verdict), a full lifecycle integration, and a structural lint
-that reads the contract source for the pinned runner hash, flat storage, `gl.nondet` placement,
-a pure `leader_fn`, membership-checked reads, and a single transfer site.
+payouts, closing and cancelling (including the review grace: a timely answer reviewed after the
+deadline, a close refused during the grace, and the refund once the window has closed), the
+judge, adversarial input (fenced or broken JSON, verdict aliases, a page carrying its own
+verdict), a full lifecycle integration, and a structural lint that reads the contract source for
+the pinned runner hash, flat storage, `gl.nondet` placement, a pure `leader_fn`,
+membership-checked reads, and a single transfer site.
 
 One honest limit: the direct runner has no chain layer, so an EVM payout cannot complete in a
 unit test. The suite proves the accounting in front of the transfer; the live Studionet run
@@ -75,8 +79,8 @@ reads the winner's credit back, withdraws it, and only then records the address 
 
 | Path | What it is |
 |:--|:--|
-| `contracts/clarion.py` | The contract: 891 lines, one non-deterministic block |
-| `tests/` | 12 files, 95 tests, direct mode |
+| `contracts/clarion.py` | The contract: 922 lines, one non-deterministic block |
+| `tests/` | 12 files, 102 tests, direct mode |
 | `src/` | Vite + React + TypeScript desk, six pages, hash routing, no mock data |
 | `scripts/studionet.mjs` | Live deploy and full lifecycle with two wallets |
 | `scripts/record-address.mjs` | Records the deployed address in the three places that carry it |

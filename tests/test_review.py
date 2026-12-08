@@ -150,7 +150,9 @@ def test_review_on_a_closed_question_is_refused(direct_vm, direct_deploy):
     question_id = h.ask(direct_vm, contract, deadline=deadline)
     index = h.answer(direct_vm, contract, question_id)
 
-    h.warp_past(direct_vm, deadline)
+    # The question can only be closed once the answer's review window is over,
+    # so the clock has to pass the deadline and the grace window first.
+    h.warp_to(direct_vm, deadline + h.CLOSE_GRACE + 60)
     h.close(direct_vm, contract, question_id)
 
     h.mock_review(direct_vm, verdict="VERIFIED")

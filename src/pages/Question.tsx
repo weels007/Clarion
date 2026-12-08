@@ -110,7 +110,13 @@ export function QuestionPage({ questionId }: { questionId: string }) {
   const canAnswer =
     isOpen && beforeDeadline && !isAsker && !alreadyAnswered && session.account !== null;
   const canCancel = isOpen && beforeDeadline && isAsker && question.answer_count === 0;
-  const canClose = isOpen && !beforeDeadline;
+  // Closing waits for the review grace while an answer is still pending, exactly
+  // as the contract does: a timely answer keeps its whole chance to be judged.
+  const pendingAnswers = feed.answers.filter(
+    (answer) => answer.status === "SUBMITTED" || answer.status === "UNVERIFIABLE",
+  );
+  const closeWaits = inReviewWindow && pendingAnswers.length > 0;
+  const canClose = isOpen && !beforeDeadline && !closeWaits;
   const left = countdown(question.deadline, now);
   const winner =
     question.winner_index >= 0
@@ -131,6 +137,14 @@ export function QuestionPage({ questionId }: { questionId: string }) {
             <strong>This question could not be refreshed.</strong> {feed.error}
           </Notice>
         )}
+
+        {closeWaits ? (
+          <Notice>
+            <strong>The reward stays locked.</strong> An answer filed before the deadline still
+            has its review window, so the desk will not refund the asker until that window has
+            closed.
+          </Notice>
+        ) : null}
 
         <article className="sheet">
           <div className="sheet__head">

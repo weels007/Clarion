@@ -87,7 +87,8 @@ never blocks the desk — it just does not pay.
 | At most one `AWARDED` per question | `_award` requires `OPEN` and sets `AWARDED` in the same call |
 | A reward is never paid twice | `AWARDED` refuses every write that could pay or refund |
 | A reward is never paid **and** refunded | Paying, refunding and cancelling all require `OPEN` |
-| A reward is never stranded | `close_question` is permissionless after the deadline |
+| A reward is never stranded | `close_question` is permissionless from the deadline plus the seven-day review grace, and the grace is bounded |
+| A timely answer keeps its whole review chance | `close_question` refuses while a `SUBMITTED` answer is inside the review window, and while an `UNVERIFIABLE` answer can still be settled by the judge |
 | A rejected, duplicate or late answer never pays | Only the `VERIFIED` branch credits |
 | A closed question accepts nothing | `answer_question`, `review_answer`, `judge_answer` check `OPEN` |
 | The asker cannot answer their own question | `answerer == question.asker` is refused |
@@ -108,6 +109,27 @@ already paid, and never pay twice.
 Accepting an `UNVERIFIABLE` answer awards exactly as a `VERIFIED` verdict would, except the
 answer is marked `JUDGED`, so the recorded history keeps telling the truth about how the money
 moved.
+
+## The review grace
+
+Answering is only possible before the deadline, so every answer on a question was filed in
+time. Its chance to be judged is the review window: from the moment it was filed until
+`deadline + CLOSE_GRACE` (seven days). That window is the whole point of accepting a late
+review, and it is the reason a question does not settle the second its deadline passes.
+
+`close_question` therefore refuses in three cases while the window is open:
+
+1. a `SUBMITTED` answer still waiting to be judged — `an answer is still inside its review
+   window`;
+2. an `UNVERIFIABLE` answer the judge may still settle — `an answer is still waiting for the
+   judge`;
+3. any `VERIFIED` answer, which cannot coexist with an open question but is refused anyway.
+
+The wait is bounded: `CLOSE_GRACE` is a constant, so once `deadline + CLOSE_GRACE` has passed
+the asker can always take the reward back, and no reward is ever stranded. At that point an
+answer that was never judged can never be judged again, so `close_question` records it as
+`REJECTED` with the reason `the review window has closed` rather than leaving it looking
+pending. An answer that was already `REJECTED` never holds the refund.
 
 ## Security
 

@@ -85,9 +85,12 @@ Optional, behind flags because they are slow or noisy:
   accounting afterwards proves only the one happy-path award paid.
 - `CLARION_HARDENING=1` — a review of an awarded answer must be refused, and a second withdraw
   of a spent credit must be refused.
-- `CLARION_REFUND_CHECK=1` — the deadline close: a second question is closed after its one
-  hour minimum deadline and the reward returns to the asker. This is the only check that has to
-  wait, about 65 minutes. The refund invariant itself is proved in every run, quickly, through
+- `CLARION_REFUND_CHECK=1` — the deadline path, the only check that has to wait, about 65
+  minutes. Two questions are opened at the one hour minimum deadline at the same time: one
+  nobody answers, which must expire and refund its asker, and one answered before its deadline,
+  where a close inside the seven-day review grace must be refused, the answer must still be
+  reviewed after the deadline and pay, and the refund of the first question must then go
+  through. The refund invariant itself is proved in every run, quickly, through
   `cancel_question`: the asker cancels a question nobody answered, gets the reward back as a
   credit, and withdraws it.
 
@@ -95,8 +98,10 @@ From the workflow, the same three checks are `[guards]`, `[hardening]` and `[ref
 subject line of a `[studionet]` commit message, or the `guards`, `hardening_checks` and
 `refund_check` inputs on a manual dispatch.
 
-The refund path asks a second question with the **one hour minimum deadline**, waits for the
-deadline and the review grace to pass, closes it, and checks the reward came back to the asker.
+The deadline path asks both questions with the **one hour minimum deadline**, waits for the
+deadlines to pass, proves the review grace holds, reviews the timely answer, then closes the
+unanswered question and checks the reward came back to the asker. It runs after the guards,
+which assert that exactly one award paid.
 
 ## Deploy by hand (CLI)
 
