@@ -6,7 +6,7 @@ URL**. The contract fetches that page itself, a model applies the asker's rule t
 GenLayer validators agree on the verdict, and the reward moves to the **first valid answer**.
 If nothing is ever proven, the asker takes the reward back after the deadline.
 
-Deployed desk address: `0x60fe3FAebbf0F64b176aFE10534F1Bd189d7B935` on Studionet (chain 61999).
+Deployed desk address: `0xb1A7012039b3BC8697F734538E588A5f4Fd81b59` on Studionet (chain 61999).
 
 The address above is hard-set in [`src/lib/genlayer.ts`](src/lib/genlayer.ts) and rewritten
 by [`scripts/record-address.mjs`](scripts/record-address.mjs) after each live Studionet run.
