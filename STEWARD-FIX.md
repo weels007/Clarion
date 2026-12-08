@@ -155,12 +155,12 @@ unchanged (four flat maps, no new field), and the contract still has exactly one
 non-deterministic block, in `review_answer`; `test_lint.py` re-checks both.
 
 **Direct-mode suite, 103 tests, green.** The `Contracts (pytest, direct mode)` job of the commit
-that carries this fix finished in 24 s with all 103 tests passing — the eight new ones listed
-above, plus the two adjusted ones and the 93 that were already there. Reproduce with
-`GENVM_VERSION=v0.2.16 python -m pytest tests -q`.
+that carries this fix reported `103 passed in 3.46s` (36 s including install and the cached GenVM
+runner) — the eight new ones listed above, plus the two adjusted ones and the 93 that were
+already there. Reproduce with `GENVM_VERSION=v0.2.16 python -m pytest tests -q`.
 
 **Frontend build, green.** `App (typecheck and build)` in the same run: `tsc --noEmit && vite
-build`, 26 s, no errors. `publish_preview` also built the desk from the changed sources.
+build`, 29 s, no errors. `publish_preview` also built the desk from the changed sources.
 
 **Live on Studionet, guards pass.** The same commit's `Studionet` run deployed the fixed
 contract and drove the adversarial pass against it — 6 m 36 s, green — including the

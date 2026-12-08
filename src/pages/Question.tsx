@@ -141,8 +141,8 @@ export function QuestionPage({ questionId }: { questionId: string }) {
         {closeWaits ? (
           <Notice>
             <strong>The reward stays locked.</strong> An answer filed before the deadline still
-            has its review window, so the desk will not refund the asker until that window has
-            closed.
+            has its review window — or is still waiting for the judge — so the desk will not
+            refund the asker until that chance has passed.
           </Notice>
         ) : null}
 
