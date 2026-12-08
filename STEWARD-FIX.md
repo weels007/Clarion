@@ -162,24 +162,57 @@ already there. Reproduce with `GENVM_VERSION=v0.2.16 python -m pytest tests -q`.
 **Frontend build, green.** `App (typecheck and build)` in the same run: `tsc --noEmit && vite
 build`, 29 s, no errors. `publish_preview` also built the desk from the changed sources.
 
-**Live on Studionet, guards pass.** The same commit's `Studionet` run deployed the fixed
-contract and drove the adversarial pass against it — 6 m 36 s, green — including the
+**Live on Studionet, guards pass.** An earlier run of the same commit (`5c606f6`) deployed the
+fixed contract and drove the adversarial pass against it — 6 m 36 s, green — including the
 `close_question` refusal before the deadline (`the desk said: the deadline has not passed yet`)
 and the accounting `{"questions":4,"awarded":1,"expired":0,"total_paid":"1000000000000000000"}`.
-The desk it recorded is `0x60fe3FAebbf0F64b176aFE10534F1Bd189d7B935`.
 
-**Live on Studionet, the grace itself.** The `[refund]` pass is the one that exercises this fix
-end to end, because it is the only one that waits out a real deadline. Its log lines are:
+**Live on Studionet, the grace itself — the run that closes this request.** `[refund]` on
+`e5d93ab`, job 147229706484, green in 70 m 4 s (62 of those minutes are the one hour minimum
+deadline the question needs). Deploy transaction
+`0x9e3e758bbc2d9223a2e4eab23dff1f67c514cbf7fb3d48ebad5fc7dcbe5b62ba`; the desk that answered
+`get_judge()` and `getContractCode` is **`0xb1A7012039b3BC8697F734538E588A5f4Fd81b59`**, and it is
+the address now recorded in `README.md`, `SUBMISSION.md` and `src/lib/genlayer.ts`.
+
+The log, in order, with the transactions that carry it:
 
 ```
-[clarion] the grace held: q-N is still OPEN, the answer still SUBMITTED
-[clarion] refused as expected — closing over a timely answer inside its review grace: ... an answer is still inside its review window
-[clarion] verdict: VERIFIED — ...
-[clarion] the grace paid: VERIFIED, 1000000000000000000 wei credited to the answerer
-[clarion] refund credit: 1000000000000000000 wei
+q-3 opened (no answer, 1 hour deadline), q-4 opened and answered before its deadline
+waiting 62 minutes for both deadlines to pass
+
+tester1 → close_question
+close_question refused (closing over a timely answer inside its review grace):
+  status=5 execution=FINISHED_WITH_ERROR
+the desk said: an answer is still inside its review window
+refused as expected — ... (tx 0x0fcd810ebe88ea0f7d36963bec400996d108339c41b12c8c0423385de0d1e707)
+the grace held: q-4 is still OPEN, the answer still SUBMITTED
+
+tester1 → review_answer   (tx 0x1d5bcf7beddfa1e9707583e786a414ae715a64036f03fa32aa16039a2b1c72f8)
+verdict: VERIFIED — The page explicitly states the domain is for use in documentation examples,
+  matching the required illustrative examples in documents.
+the grace paid: VERIFIED, 1000000000000000000 wei credited to the answerer
+
+tester1 → close_question  (q-3, tx 0x8f007e347361d88e8d4d2806f7e36f0f78e86b1ab8397d67d7f58fcb4741d20d)
+refund credit: 1000000000000000000 wei
+
+desk stats: {"questions":4,"awarded":2,"expired":1,"total_paid":"2000000000000000000"}
 ```
 
-The refusal is a real transaction on chain (`tx 0x…`, `FINISHED_WITH_ERROR`) carrying the desk's
-own words, and the review of the same answer after the deadline is the one that pays — which is
-exactly the opportunity the old `close_question` destroyed.
+Three things this proves, each the exact claim in the request:
+
+1. **A timely answer is reviewed after the answer deadline.** q-4 was answered before its
+   deadline, its deadline passed, and the review still returned `VERIFIED` and credited exactly
+   1 GEN to the answerer.
+2. **A close during the grace is refused.** The `close_question` on q-4 settled and failed with
+   the desk's own words (`an answer is still inside its review window`), the question stayed
+   `OPEN`, and the answer stayed `SUBMITTED` — checked by reading both back.
+3. **Refund eligibility after the window.** The separate question q-3, which nobody answered,
+   closed normally (`EXPIRED`, refund 1 GEN to the asker), so the grace delays a refund without
+   blocking one, and the accounting adds up: two awards paid (the happy path and the grace
+   answer), one expiry refunded, `total_paid` exactly 2 GEN.
+
+The refusal is a real transaction on chain carrying the desk's own words, and the review of the
+same answer after the deadline is the one that pays — which is exactly the opportunity the old
+`close_question` destroyed.
+
 
