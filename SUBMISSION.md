@@ -67,7 +67,7 @@ proves the payout itself.
 
 ## Live on Studionet
 
-Explorer: https://explorer-studio.genlayer.com/address/0x60fe3FAebbf0F64b176aFE10534F1Bd189d7B935
+Explorer: https://explorer-studio.genlayer.com/address/0xb1A7012039b3BC8697F734538E588A5f4Fd81b59
 
 Network: Studionet, chain 61999, currency GEN. The `Studionet` workflow deploys with two real
 test wallets, verifies that code really exists at the reported address, asks a question about a
