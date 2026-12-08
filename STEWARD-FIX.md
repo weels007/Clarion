@@ -95,7 +95,7 @@ Nothing else in the lifecycle moved: `cancel_question` still needs no answers at
 
 ## Regression coverage
 
-`tests/test_closing.py` gained seven tests, one per claim in the request plus the boundaries:
+`tests/test_closing.py` gained eight tests, one per claim in the request plus the boundaries:
 
 | Test | What it pins down |
 |:--|:--|
@@ -106,6 +106,7 @@ Nothing else in the lifecycle moved: `cancel_question` still needs no answers at
 | `test_closing_is_refused_while_the_judge_can_still_settle` | An `UNVERIFIABLE` answer holds the refund, and the judge can still settle it after the deadline |
 | `test_closing_after_the_review_window_refunds_the_asker` | One second past the window the close succeeds: `EXPIRED`, the reward is the asker's credit, nothing was paid, and the answer that was never judged is recorded `REJECTED` with `the review window has closed` |
 | `test_a_rejected_answer_does_not_hold_the_refund` | A judged-and-rejected answer does not block the refund, so the guard is not "any answer blocks closing" |
+| `test_one_rejected_answer_does_not_release_another_pending_one` | On a question with two answers, the judged one does not release the other's grace: the close is refused, and the second answer still pays when it is reviewed after the deadline |
 
 Two existing tests were adjusted, because they had been relying on the defect:
 
@@ -115,7 +116,7 @@ Two existing tests were adjusted, because they had been relying on the defect:
 - `tests/test_judge.py::test_the_judge_cannot_act_after_expiry` does the same, and still asserts
   that the judge cannot act on an expired question.
 
-The suite is 102 tests in direct mode (`genlayer-test==0.29.2`, `GENVM_VERSION=v0.2.16`).
+The suite is 103 tests in direct mode (`genlayer-test==0.29.2`, `GENVM_VERSION=v0.2.16`).
 
 ## The desk in the browser
 
@@ -153,8 +154,8 @@ The guards run before this path, because they assert that exactly one award ever
 unchanged (four flat maps, no new field), and the contract still has exactly one
 non-deterministic block, in `review_answer`; `test_lint.py` re-checks both.
 
-**Direct-mode suite, 102 tests, green.** The `Contracts (pytest, direct mode)` job of the commit
-that carries this fix finished in 24 s with all 102 tests passing — the seven new ones listed
+**Direct-mode suite, 103 tests, green.** The `Contracts (pytest, direct mode)` job of the commit
+that carries this fix finished in 24 s with all 103 tests passing — the eight new ones listed
 above, plus the two adjusted ones and the 93 that were already there. Reproduce with
 `GENVM_VERSION=v0.2.16 python -m pytest tests -q`.
 

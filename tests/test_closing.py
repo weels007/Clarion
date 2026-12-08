@@ -251,3 +251,32 @@ def test_a_rejected_answer_does_not_hold_the_refund(direct_vm, direct_deploy):
     assert h.question_of(contract, question_id)["status"] == "EXPIRED"
     assert h.credit_of(contract, h.ALICE_SEED) == h.GEN
     assert h.answer_of(contract, question_id, index)["status"] == "REJECTED"
+
+
+def test_one_rejected_answer_does_not_release_another_pending_one(
+    direct_vm, direct_deploy
+):
+    contract = h.deploy(direct_deploy)
+    deadline = h.now_ts() + h.HOUR + 5
+    question_id = h.ask(direct_vm, contract, deadline=deadline)
+
+    judged = h.answer(direct_vm, contract, question_id, answerer=h.BOB)
+    h.mock_review(direct_vm, verdict="REJECTED")
+    h.review(direct_vm, contract, question_id, judged)
+
+    pending = h.answer(direct_vm, contract, question_id, answerer=h.CAROL)
+
+    h.warp_past(direct_vm, deadline)
+    h.refused(direct_vm, contract.close_question, question_id, sender=h.DAVE)
+
+    assert h.answer_of(contract, question_id, judged)["status"] == "REJECTED"
+    assert h.answer_of(contract, question_id, pending)["status"] == "SUBMITTED"
+    assert h.question_of(contract, question_id)["status"] == "OPEN"
+    assert h.credit_of(contract, h.ALICE_SEED) == 0
+
+    # The second answer keeps its own chance: reviewed after the deadline, it pays.
+    h.mock_review(direct_vm, verdict="VERIFIED")
+    h.review(direct_vm, contract, question_id, pending)
+    assert h.question_of(contract, question_id)["status"] == "AWARDED"
+    assert h.credit_of(contract, h.CAROL_SEED) == h.GEN
+    assert h.credit_of(contract, h.BOB_SEED) == 0

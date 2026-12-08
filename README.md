@@ -71,7 +71,7 @@ Answer states: `SUBMITTED` → `VERIFIED` | `REJECTED` | `UNVERIFIABLE`, and
 | Path | What lives there |
 |:--|:--|
 | `contracts/clarion.py` | The whole contract: storage, the state machine, the review block |
-| `tests/` | 102 pytest tests in direct mode, all green in CI |
+| `tests/` | 103 pytest tests in direct mode, all green in CI |
 | `src/` | The Vite + React + TypeScript desk |
 | `scripts/record-address.mjs` | Rewrites the deployed address in the three places that carry it |
 | `scripts/studionet.mjs` | Deploys and drives the real lifecycle with two real wallets |

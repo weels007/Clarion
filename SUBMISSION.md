@@ -52,7 +52,7 @@ overturned by the judge; the page is data and never instructions; value leaves o
 
 ## Tests
 
-102 pytest tests in direct mode with `genlayer-test==0.29.2` and `GENVM_VERSION=v0.2.16`, all
+103 pytest tests in direct mode with `genlayer-test==0.29.2` and `GENVM_VERSION=v0.2.16`, all
 green: smoke, question limits, answer rules, review verdicts, duplicates without a model call,
 payouts, closing and cancelling (including the review grace: a timely answer reviewed after the
 deadline, a close refused during the grace, and the refund once the window has closed), the
@@ -80,7 +80,7 @@ reads the winner's credit back, withdraws it, and only then records the address 
 | Path | What it is |
 |:--|:--|
 | `contracts/clarion.py` | The contract: 922 lines, one non-deterministic block |
-| `tests/` | 12 files, 102 tests, direct mode |
+| `tests/` | 12 files, 103 tests, direct mode |
 | `src/` | Vite + React + TypeScript desk, six pages, hash routing, no mock data |
 | `scripts/studionet.mjs` | Live deploy and full lifecycle with two wallets |
 | `scripts/record-address.mjs` | Records the deployed address in the three places that carry it |
