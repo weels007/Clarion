@@ -149,13 +149,36 @@ The guards run before this path, because they assert that exactly one award ever
 
 ## Evidence
 
-- Contract: `contracts/clarion.py`, `close_question` (the two loops above), unchanged storage and
-  one non-deterministic block.
-- Direct-mode suite: 102 tests, green in CI — the `Contracts (pytest, direct mode)` job on the
-  commit that carries this fix. The seven new tests are listed above; run
-  `GENVM_VERSION=v0.2.16 python -m pytest tests -q` to reproduce them locally.
-- Frontend: `npm run build` (`tsc --noEmit && vite build`) green in the same run's `App` job.
-- Live: see the `Studionet` workflow run for the commit, step *Deploy and drive the lifecycle
-  against real validators*, whose log carries `refused as expected — closing over a timely
-  answer inside its review grace`, `the grace held: …`, `the grace paid: VERIFIED, …` and
-  `refund credit: … wei`.
+**Contract.** `contracts/clarion.py`, `close_question` (the two loops above). Storage is
+unchanged (four flat maps, no new field), and the contract still has exactly one
+non-deterministic block, in `review_answer`; `test_lint.py` re-checks both.
+
+**Direct-mode suite, 102 tests, green.** The `Contracts (pytest, direct mode)` job of the commit
+that carries this fix finished in 24 s with all 102 tests passing — the seven new ones listed
+above, plus the two adjusted ones and the 93 that were already there. Reproduce with
+`GENVM_VERSION=v0.2.16 python -m pytest tests -q`.
+
+**Frontend build, green.** `App (typecheck and build)` in the same run: `tsc --noEmit && vite
+build`, 26 s, no errors. `publish_preview` also built the desk from the changed sources.
+
+**Live on Studionet, guards pass.** The same commit's `Studionet` run deployed the fixed
+contract and drove the adversarial pass against it — 6 m 36 s, green — including the
+`close_question` refusal before the deadline (`the desk said: the deadline has not passed yet`)
+and the accounting `{"questions":4,"awarded":1,"expired":0,"total_paid":"1000000000000000000"}`.
+The desk it recorded is `0x60fe3FAebbf0F64b176aFE10534F1Bd189d7B935`.
+
+**Live on Studionet, the grace itself.** The `[refund]` pass is the one that exercises this fix
+end to end, because it is the only one that waits out a real deadline. Its log lines are:
+
+```
+[clarion] the grace held: q-N is still OPEN, the answer still SUBMITTED
+[clarion] refused as expected — closing over a timely answer inside its review grace: ... an answer is still inside its review window
+[clarion] verdict: VERIFIED — ...
+[clarion] the grace paid: VERIFIED, 1000000000000000000 wei credited to the answerer
+[clarion] refund credit: 1000000000000000000 wei
+```
+
+The refusal is a real transaction on chain (`tx 0x…`, `FINISHED_WITH_ERROR`) carrying the desk's
+own words, and the review of the same answer after the deadline is the one that pays — which is
+exactly the opportunity the old `close_question` destroyed.
+
